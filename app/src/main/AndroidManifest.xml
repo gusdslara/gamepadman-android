@@ -85,6 +85,9 @@
                 android:value="On-screen gamepad overlay that drives a virtual game controller while the user plays" />
         </service>
 
+        <meta-data android:name="pro.gustavolara.apps.APP_ID" android:value="gamepadman" />
+        <meta-data android:name="pro.gustavolara.apps.NOTIFICATION_ICON" android:resource="@drawable/ic_gamepad" />
+
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"

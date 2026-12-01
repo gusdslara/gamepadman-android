@@ -67,6 +67,10 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 The release build is signed with the debug key so it can be sideloaded. Use your own keystore to publish.
 
+Release builds update themselves from `apps.gustavolara.pro` (module `gl-updater`, app id `gamepadman`).
+To ship one, raise `versionCode`, sign it with the same key and run
+`../apps-hub/publish.py android gamepadman app/build/outputs/apk/release/app-release.apk`.
+
 ## First run (one time)
 
 1. Open GamepadMan and tap **Activate**.

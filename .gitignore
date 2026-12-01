@@ -8,3 +8,4 @@ local.properties
 # Built APKs
 *.apk
 *.aab
+keystore.properties

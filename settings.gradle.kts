@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "GamepadMan"
 include(":app")
+include(":gl-updater")

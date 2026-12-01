@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -14,10 +15,23 @@ android {
         applicationId = "com.gamepadman"
         minSdk = 28
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
         // Conscrypt ships native code; phones only (keeps the APK small).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+
+    // Assinatura de release: keystore.properties na raiz (fora do git; aponta para ~/dev/keystores/gamepadman).
+    // Chave estável = a atualização automática (apps.gustavolara.pro) aceita as próximas versões.
+    val ksFile = rootProject.file("keystore.properties")
+    signingConfigs {
+        if (ksFile.exists()) create("release") {
+            val ks = Properties().apply { ksFile.inputStream().use { load(it) } }
+            storeFile = file(ks.getProperty("storeFile"))
+            storePassword = ks.getProperty("storePassword")
+            keyAlias = ks.getProperty("keyAlias")
+            keyPassword = ks.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
@@ -25,8 +39,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key so the APK can be sideloaded directly.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -51,6 +64,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":gl-updater"))
     implementation(platform("androidx.compose:compose-bom:2025.02.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
