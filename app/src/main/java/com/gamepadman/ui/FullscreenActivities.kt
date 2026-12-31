@@ -85,13 +85,13 @@ class ControllerActivity : ComponentActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(status)
-            addView(chip("Edit") { panel.startEdit() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * dp).toInt() })
+            addView(chip("Edit") { visibility = android.view.View.GONE; panel.startEdit() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * dp).toInt() })
             addView(chip("Exit") { finish() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * dp).toInt() })
         }
         val root = FrameLayout(this)
         root.addView(panel, FrameLayout.LayoutParams(-1, -1))
         root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = (64 * dp).toInt()
+            topMargin = (76 * dp).toInt()
         })
         panel.onEditFinished = { bar.visibility = android.view.View.VISIBLE }
         setContentView(root)

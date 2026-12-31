@@ -28,10 +28,17 @@
   through Android's own key layout (`Vendor_045e_Product_028e.kl`).
 - **No PC, no root, no extra app:** a built-in ADB client pairs with the phone's own *Wireless debugging*
   once, the same technique Shizuku uses. Root and Shizuku still work as alternatives.
+- **Xbox, PlayStation or Nintendo:** ready-made layouts with the right symbols, all editable.
+- **Your own buttons:** give any button an icon (63 included) or your own PNG, so X becomes "jump". A small
+  badge on the top right corner can keep showing the original button. Color, opacity, shape and size too.
+- **Swipe anywhere to aim:** any part of the screen without a button is the right stick, like a touchpad.
+  Prefer a visible stick? It is one tap away.
+- **Volume keys as buttons:** map them to LB, RB or anything else.
 - **Edit the layout over the game:** drag, pinch to resize, hide controls, per-profile settings.
 - **Low latency by design:** unbuffered touch dispatch, one hardware-accelerated view, a dedicated
   high-priority output thread, and zero cost while hidden.
-- **Bluetooth mode:** the phone becomes a standard HID gamepad for other devices.
+- **Bluetooth mode, no activation and no ADB:** the phone shows up as an Xbox Wireless Controller, a
+  DualSense or a standard gamepad on other devices.
 
 ## How it works
 
@@ -47,7 +54,7 @@ flowchart LR
 | Mode | What happens | Needs |
 |---|---|---|
 | On-screen controller | GamepadMan starts a tiny helper as the `shell` user, which creates a virtual HID device on `/dev/uhid` named `Microsoft X-Box 360 pad` (VID 045E / PID 028E). Android loads its stock key layout, so games see a normal wired Xbox 360 pad. The overlay feeds it over a token-protected socket on 127.0.0.1. | One-time **built-in activation** (Wireless debugging), or root, or Shizuku |
-| Bluetooth controller | Android 9+ `BluetoothHidDevice` API: the phone is a standard HID gamepad. | Bluetooth + "Nearby devices" permission |
+| Bluetooth controller | HID over GATT server (Bluetooth LE) with a known controller's identity, or Android's `BluetoothHidDevice` API (Bluetooth Classic) as a standard gamepad. | Bluetooth + "Nearby devices" permission |
 
 Android does not let a normal app send input to another app, so a debugging-level helper is required.
 GamepadMan embeds [libadb-android](https://github.com/MuntashirAkon/libadb-android) (Apache-2.0) to talk
@@ -65,7 +72,7 @@ Build it yourself (JDK 17–21, for example Android Studio's bundled JBR; Gradle
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-The release build is signed with the debug key so it can be sideloaded. Use your own keystore to publish.
+The release build uses the keystore in `keystore.properties` (kept out of git), or the debug key when there is none.
 
 Release builds update themselves from `apps.gustavolara.pro` (module `gl-updater`, app id `gamepadman`).
 To ship one, raise `versionCode`, sign it with the same key and run
@@ -93,7 +100,10 @@ Shizuku is still supported as a fallback. On Android 10 and older, run `adb tcpi
   control, reset to the Xbox 360 default. Save or cancel.
 - Opacity, global size, stick dead zone, fixed or floating sticks, slide between buttons, D-pad
   diagonals, vibration on press, floating button on/off.
-- **Controller type:** Xbox 360 (default, most compatible), Xbox One S, or Generic HID.
+- **Buttons:** Xbox, PlayStation or Nintendo. **Camera:** swipe anywhere (default) or on-screen stick.
+- **Volume keys:** over games Android only shows them to an accessibility service, which GamepadMan offers to
+  turn on. It listens to those two keys and reads nothing from the screen. Bluetooth mode does not need it.
+- **Controller type:** Xbox 360 (default, most compatible), Xbox One S, DualShock 4, DualSense, or Generic HID.
 
 Default layout (Xbox 360): LT/LB/RB/RT on top, Back/Guide/Start in the center, left stick high and
 D-pad low on the left, ABXY high and right stick low on the right, plus L3/R3 buttons.
@@ -107,22 +117,34 @@ D-pad low on the left, ABXY high and right stick low on the right, plus L3/R3 bu
   sent; stick-only updates are merged and button presses are never dropped.
 - Hiding the controls removes the overlay window entirely, so there is zero cost while hidden.
 
-## Bluetooth mode notes
+## Bluetooth mode
 
-- Windows, Linux and macOS see a standard HID gamepad. Use Steam Input or games with DirectInput
-  support, since the phone can't present itself as an XInput device over Bluetooth.
-- Android hosts map it like any Bluetooth gamepad.
-- Xbox and PlayStation consoles only accept licensed controllers, so they are not supported.
-- Some phone makers disable the HID Device profile (`bluetooth.profile.hid.device.enabled`).
+| Appear as | Link | For |
+|---|---|---|
+| Xbox Wireless Controller (default) | LE | iPhone, iPad, Mac, Android, Android TV, Steam Deck, Windows 11 |
+| DualSense (experimental) | LE | Android and Linux. A real one uses Bluetooth Classic, so Apple devices may refuse it |
+| Standard gamepad | Classic | Older PCs, TV boxes, phones without LE advertising |
+| Standard gamepad for TVs | Classic | TVs that do not list the others |
+
+Tested with GamepadMan: Android 14 as the host, for Xbox and DualSense. The other LE hosts are the ones
+reported to work by [thor-sidepad](https://github.com/bentolanh/thor-sidepad), which uses the same technique.
+
+- Pair from the **other device's** Bluetooth settings and accept on both screens. On the phone the request
+  may arrive as a notification.
+- Hosts remember the old connection: after GamepadMan is closed or updated, forget the phone there and pair again.
+- Windows 11 hides it until *Bluetooth devices discovery* is set to *Advanced*. Steam Deck: *Show all devices*.
+- Fire TV lists only accessories, and Android does not let an app change the phone's device class. Use
+  *Standard gamepad* and *Find a TV or PC*, which pairs from the phone's side. Not every model accepts it.
+- Consoles only accept licensed controllers, so they are not supported.
 
 ## Self-test without Shizuku (developers)
 
 ```bash
-adb shell "CLASSPATH=$(adb shell pm path com.gamepadman | cut -d: -f2) app_process /system/bin com.gamepadman.uhid.DebugMain 15"
+adb shell "CLASSPATH=$(adb shell pm path com.gamepadman | cut -d: -f2) app_process /system/bin com.gamepadman.uhid.DebugMain 15 DUALSENSE"
 ```
 
 This creates the virtual controller for 15 s and cycles through every button, stick, trigger and the
-D-pad. Open **Test input** at the same time to watch it.
+D-pad. The last argument is optional: `XBOX_360`, `XBOX_ONE`, `DUALSHOCK4`, `DUALSENSE` or `GENERIC`. Open **Test input** at the same time to watch it.
 
 ## Project layout
 
@@ -132,7 +154,7 @@ app/src/main/java/com/gamepadman/
   adb/       Built-in activation: ADB keys, pairing service, Activator
   helper/    HelperMain (shell-user helper) and HelperClient (token socket)
   uhid/      UhidDevice (/dev/uhid client), UhidService (Shizuku user service), ShizukuBridge, DebugMain
-  bt/        BtGamepad (BluetoothHidDevice)
+  bt/        BtGamepad (Classic), BleGamepad (LE server), BtKind (identities), DeviceFinder
   layout/    PadProfile (default Xbox 360 layout), Store (profiles/settings)
   service/   PadService (foreground service, overlay windows, floating button, notification)
   ui/        GamepadView (draw + multitouch), PadPanel (editor toolbar), Compose screens
@@ -142,4 +164,6 @@ app/src/main/java/com/gamepadman/
 
 - [libadb-android](https://github.com/MuntashirAkon/libadb-android) by Muntashir Al-Islam (Apache-2.0)
 - [Shizuku](https://github.com/RikkaApps/Shizuku) API, supported as an optional activation method
+- [thor-sidepad](https://github.com/bentolanh/thor-sidepad) (MIT): what each host needs from an LE gamepad
+- [hid-tools](https://gitlab.freedesktop.org/libevdev/hid-tools): PlayStation descriptors and reports used as reference
 - Icons based on [Lucide](https://lucide.dev) (ISC)

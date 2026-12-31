@@ -91,6 +91,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         ShizukuBridge.refresh()
         resumeTick.intValue++
+        PadService.mainInFront = true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        PadService.mainInFront = false
     }
 }
 
@@ -311,7 +317,7 @@ private fun ProfileSection(tick: Int) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             TextButton({ dialog = "new" }, Modifier.weight(1f)) { Text("New") }
-            TextButton({ Store.createProfile("${profile.name} copy", profile) }, Modifier.weight(1f)) { Text("Duplicate") }
+            TextButton({ Store.createProfile("${profile.name} copy", profile) }, Modifier.weight(1f)) { Text("Copy") }
             TextButton({ dialog = "rename" }, Modifier.weight(1f)) { Text("Rename") }
             TextButton({ dialog = "delete" }, Modifier.weight(1f), enabled = names.size > 1) { Text("Delete") }
         }

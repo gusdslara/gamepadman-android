@@ -188,7 +188,7 @@ private fun BluetoothScreen(tick: Int) {
                     Button(
                         { ctx.startActivity(Intent(ctx, ControllerActivity::class.java)) },
                         Modifier.weight(1f).height(48.dp), enabled = svc.bluetooth,
-                    ) { Icon(painterResource(R.drawable.ic_gamepad), null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Open controller") }
+                    ) { Icon(painterResource(R.drawable.ic_gamepad), null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Play") }
                 }
             }
         }
@@ -198,7 +198,7 @@ private fun BluetoothScreen(tick: Int) {
                     listOf(
                         "On the iPhone, TV or computer, open the Bluetooth settings now.",
                         "Choose this phone's name in the list and accept on both screens. Here the request may come as a notification.",
-                        "When the status above says Connected, open the controller.",
+                        "When the status above says Connected, tap Play.",
                     ).forEachIndexed { i, t -> Text("${i + 1}. $t", style = MaterialTheme.typography.bodyMedium) }
                     Text(
                         "Paired before and it no longer works? Forget this phone on the other device, tap “Pair again” and pair once more.",

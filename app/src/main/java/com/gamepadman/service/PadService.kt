@@ -53,6 +53,12 @@ class PadService : Service() {
     data class State(val overlay: Boolean = false, val controlsVisible: Boolean = false, val bluetooth: Boolean = false)
 
     companion object {
+        private var live: PadService? = null
+
+        /** GamepadMan's main screen is showing. Main thread only. */
+        var mainInFront = false
+            set(v) { field = v; live?.syncTouch() }
+
         const val ACTION_OVERLAY_START = "com.gamepadman.OVERLAY_START"
         const val ACTION_OVERLAY_STOP = "com.gamepadman.OVERLAY_STOP"
         const val ACTION_TOGGLE = "com.gamepadman.TOGGLE"
@@ -99,6 +105,7 @@ class PadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        live = this
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         createChannel()
         Store.addListener(storeListener)
@@ -164,8 +171,8 @@ class PadService : Service() {
         if (panel == null) {
             panel = PadPanel(this, PadHub.local).apply {
                 setProfile(Store.active())
-                onEditFinished = { publishState() }
-                onPickerOpen = { open -> setPanelTouchable(!open) }
+                onEditFinished = { publishState(); syncTouch() }
+                onPickerOpen = { open -> pickerOpen = open; syncTouch() }
             }
         }
         attachPanel()
@@ -192,6 +199,7 @@ class PadService : Service() {
         if (!overlayOn) startOverlay()
         if (!panelAttached) attachPanel()
         panel?.startEdit()
+        syncTouch()
     }
 
     private fun panelParams() = WindowManager.LayoutParams(
@@ -214,13 +222,20 @@ class PadService : Service() {
         if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
     }
 
-    /** An invisible overlay still takes every touch, so it must let them through for the image picker. */
-    private fun setPanelTouchable(on: Boolean) {
+    private var pickerOpen = false
+
+    /**
+     * The overlay takes every touch, so it steps aside for the image picker and for the app's own main
+     * screen; otherwise "Stop overlay" could not be tapped.
+     */
+    private fun syncTouch() {
         val p = panel ?: return
         if (!panelAttached) return
+        val aside = pickerOpen || (mainInFront && !p.isEditing)
         val lp = p.layoutParams as WindowManager.LayoutParams
         val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        lp.flags = if (on) lp.flags and flag.inv() else lp.flags or flag
+        lp.flags = if (aside) lp.flags or flag else lp.flags and flag.inv()
+        lp.alpha = if (aside) 0.3f else 1f
         runCatching { wm.updateViewLayout(p, lp) }
     }
 
@@ -231,6 +246,7 @@ class PadService : Service() {
             wm.addView(p, panelParams())
             panelAttached = true
             VolumeKeys.attach(p.pad)
+            syncTouch()
         } catch (t: Throwable) {
             android.util.Log.e("GamepadMan", "addView failed", t)
         }
@@ -400,6 +416,7 @@ class PadService : Service() {
     }
 
     override fun onDestroy() {
+        live = null
         detachPanel()
         removeBubble()
         panel = null
