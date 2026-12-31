@@ -50,6 +50,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.gamepadman.R
 import com.gamepadman.bt.BtGamepad
+import androidx.compose.runtime.DisposableEffect
+import com.gamepadman.bt.DeviceFinder
+import com.gamepadman.bt.BtKind
 import com.gamepadman.layout.Store
 import com.gamepadman.service.PadService
 
@@ -79,10 +82,17 @@ private fun BluetoothScreen(tick: Int) {
     val btOn = remember(tick, permTick, status) { BtGamepad.isAdapterOn(ctx) }
     val devices: List<BluetoothDevice> = remember(tick, permTick, status) { BtGamepad.bondedDevices(ctx) }
 
+    var kind by remember { mutableStateOf(Store.btKind) }
+    val finder by DeviceFinder.state.collectAsState()
+    DisposableEffect(Unit) { onDispose { DeviceFinder.stop() } }
+
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permTick++ }
     val enableLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         permTick++
         if (svc.bluetooth) PadService.send(ctx, PadService.ACTION_BT_START)
+    }
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) DeviceFinder.start(ctx)
     }
     val discoverLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { permTick++ }
 
@@ -124,14 +134,28 @@ private fun BluetoothScreen(tick: Int) {
                     }) { Text("Turn on") }
                 }
 
-                var name by remember { mutableStateOf(Store.btName) }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(40); Store.btName = name },
-                    label = { Text("Controller name (applied when started)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Text("Appear as", style = MaterialTheme.typography.labelLarge)
+                Column {
+                    BtKind.entries.forEach { k ->
+                        ChoiceRow(k.label, k.detail, kind == k, enabled = !svc.bluetooth) { kind = k; Store.btKind = k }
+                    }
+                }
+                if (svc.bluetooth) {
+                    Text(
+                        "Stop Bluetooth mode to change this. The other device must then forget this phone and pair again.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (!kind.le) {
+                    var name by remember { mutableStateOf(Store.btName) }
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(40); Store.btName = name },
+                        label = { Text("Controller name (applied when started)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
 
                 if (svc.bluetooth) {
                     Button(
@@ -145,16 +169,22 @@ private fun BluetoothScreen(tick: Int) {
                     ) { Icon(painterResource(R.drawable.ic_play), null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Start Bluetooth mode") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        {
-                            runCatching {
-                                discoverLauncher.launch(
-                                    Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300),
-                                )
-                            }
-                        },
-                        Modifier.weight(1f).height(48.dp), enabled = svc.bluetooth && hasPerm,
-                    ) { Text("Make visible") }
+                    if (kind.le) {
+                        OutlinedButton(
+                            { BtGamepad.pairAgain() }, Modifier.weight(1f).height(48.dp), enabled = svc.bluetooth && hasPerm,
+                        ) { Text("Pair again") }
+                    } else {
+                        OutlinedButton(
+                            {
+                                runCatching {
+                                    discoverLauncher.launch(
+                                        Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300),
+                                    )
+                                }
+                            },
+                            Modifier.weight(1f).height(48.dp), enabled = svc.bluetooth && hasPerm,
+                        ) { Text("Make visible") }
+                    }
                     Button(
                         { ctx.startActivity(Intent(ctx, ControllerActivity::class.java)) },
                         Modifier.weight(1f).height(48.dp), enabled = svc.bluetooth,
@@ -162,7 +192,43 @@ private fun BluetoothScreen(tick: Int) {
                 }
             }
         }
-        if (svc.bluetooth && hasPerm) {
+        if (svc.bluetooth && hasPerm && kind.le) {
+            item {
+                Section("Pair", R.drawable.ic_link, "The other device looks for the controller, not the phone") {
+                    listOf(
+                        "On the iPhone, TV or computer, open the Bluetooth settings now.",
+                        "Choose this phone's name in the list and accept on both screens. Here the request may come as a notification.",
+                        "When the status above says Connected, open the controller.",
+                    ).forEachIndexed { i, t -> Text("${i + 1}. $t", style = MaterialTheme.typography.bodyMedium) }
+                    Text(
+                        "Paired before and it no longer works? Forget this phone on the other device, tap “Pair again” and pair once more.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        if (svc.bluetooth && hasPerm && !kind.le && DeviceFinder.supported) {
+            item {
+                Section("Find a TV or PC", R.drawable.ic_bluetooth, "For devices that do not list this phone, like Fire TV") {
+                    finder.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    finder.devices.forEach { d ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(d.name ?: d.address, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            FilledTonalButton({ DeviceFinder.pick(d) }) { Text("Pair") }
+                        }
+                    }
+                    OutlinedButton(
+                        {
+                            if (finder.searching) DeviceFinder.stop()
+                            else if (DeviceFinder.hasPermission(ctx)) DeviceFinder.start(ctx)
+                            else scanLauncher.launch(Manifest.permission.BLUETOOTH_SCAN)
+                        },
+                        Modifier.fillMaxWidth().height(48.dp),
+                    ) { Text(if (finder.searching) "Searching… tap to stop" else "Search") }
+                }
+            }
+        }
+        if (svc.bluetooth && hasPerm && !kind.le) {
             item {
                 Section("Paired devices", R.drawable.ic_link, "Connect to a host you already paired with") {
                     if (devices.isEmpty()) {
@@ -187,10 +253,11 @@ private fun BluetoothScreen(tick: Int) {
         item {
             Section("Tips", R.drawable.ic_circle_alert) {
                 listOf(
-                    "Windows / Linux / Mac: Settings → Bluetooth → Add device → pick this phone. It appears as a standard gamepad (use Steam Input or a game that supports DirectInput controllers).",
-                    "Android TV / tablets / phones: pair from Bluetooth settings; games see a normal gamepad.",
+                    "Windows 11: Settings → Bluetooth & devices → Devices → Bluetooth devices discovery → Advanced. Otherwise it hides the controller.",
+                    "Steam Deck: Settings → Bluetooth → Show all devices.",
+                    "Fire TV: it only lists accessories, and to it this phone is a phone. Use “Standard gamepad” and “Find a TV or PC”. Not every model accepts it.",
                     "Xbox and PlayStation consoles only accept their own licensed controllers, so they are not supported.",
-                    "If a host does not see the phone, tap “Make visible” and pair again. Some phone makers disable the Bluetooth HID profile.",
+                    "Pair again after GamepadMan is closed or updated: the other device keeps the old connection in memory.",
                 ).forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
             }
         }

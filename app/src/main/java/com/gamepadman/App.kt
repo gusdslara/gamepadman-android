@@ -9,6 +9,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+        com.gamepadman.ui.IconStore.init(this)
         runCatching { Sui.init(packageName) } // root users with Sui don't need the Shizuku app
         ShizukuBridge.init(this)
         com.gamepadman.core.VirtualPad.init(this)

@@ -65,10 +65,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gamepadman.R
 import com.gamepadman.core.Identity
+import com.gamepadman.layout.Ctl
+import com.gamepadman.layout.LookMode
 import com.gamepadman.layout.PadProfile
+import com.gamepadman.layout.PadStyle
 import com.gamepadman.layout.StickMode
 import com.gamepadman.layout.Store
 import com.gamepadman.service.PadService
+import com.gamepadman.service.VolumeKeysService
 import com.gamepadman.uhid.ShizukuBridge
 import com.gamepadman.adb.Activator
 import com.gamepadman.core.VirtualPad
@@ -123,7 +127,7 @@ private fun MainScreen(tick: Int) {
         item { Header() }
 
         item {
-            Section("On-screen controller", R.drawable.ic_gamepad, "Touch controls that this phone sees as a real Xbox controller") {
+            Section("On-screen controller", R.drawable.ic_gamepad, "Touch controls that this phone sees as a real controller") {
                 val (statusText, tone) = when {
                     !svc.overlay -> "Stopped" to Tone.IDLE
                     pad is VirtualPad.Status.Ready -> "Active — ${(pad as VirtualPad.Status.Ready).name}" to Tone.OK
@@ -202,7 +206,7 @@ private fun MainScreen(tick: Int) {
         item {
             Section("Bluetooth controller", R.drawable.ic_bluetooth, "Use this phone as a wireless gamepad for a PC, TV or tablet") {
                 Text(
-                    "Pair this phone from the other device's Bluetooth settings. No Shizuku needed.",
+                    "iPhone, iPad, Mac, Android, Android TV, Steam Deck and Windows. No activation, no ADB: just pair and play.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 FilledTonalButton({ ctx.startActivity(Intent(ctx, BluetoothActivity::class.java)) }, Modifier.fillMaxWidth().height(48.dp)) {
@@ -217,7 +221,7 @@ private fun MainScreen(tick: Int) {
             Section("How it works", R.drawable.ic_circle_alert) {
                 val steps = listOf(
                     "Activate once: GamepadMan pairs with the phone's own Wireless debugging (Developer options).",
-                    "It then starts a tiny helper that creates a virtual Xbox 360 controller — the same thing a USB controller does.",
+                    "It then starts a tiny helper that creates a virtual controller — the same thing a USB controller does.",
                     "After a reboot just tap Start overlay: GamepadMan turns Wireless debugging on and restarts the helper by itself (needs Wi-Fi).",
                     "Rooted? Use root in Activation. Already use Shizuku? It works too.",
                 )
@@ -241,28 +245,39 @@ private fun Header() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun IdentityPicker(overlayOn: Boolean) {
     var id by remember { mutableStateOf(Store.identity) }
-    Text("Controller type", style = MaterialTheme.typography.labelLarge)
-    val options = listOf(Identity.XBOX_360 to "Xbox 360", Identity.XBOX_ONE to "Xbox One", Identity.GENERIC to "Generic")
+    Column {
+        MenuRow(
+            "Controller type", "What games on this phone think is connected", id, Identity.entries,
+            { it.label.removeSuffix(" Controller").replace("Generic HID Gamepad", "Generic") },
+        ) {
+            id = it; Store.identity = it
+            if (overlayOn) VirtualPad.restartDevice()
+        }
+        Text(
+            when (id) {
+                Identity.XBOX_360 -> "The most compatible. Change it only if a game does not detect the controller."
+                Identity.DUALSENSE, Identity.DUALSHOCK4 -> "Games with PlayStation support show ✕ ○ □ △ on screen."
+                else -> "If a game does not react, go back to Xbox 360."
+            },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> Segments(label: String, options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
+    Text(label, style = MaterialTheme.typography.labelLarge)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        options.forEachIndexed { i, (value, label) ->
+        options.forEachIndexed { i, (v, name) ->
             SegmentedButton(
-                selected = id == value,
-                onClick = {
-                    id = value; Store.identity = value
-                    if (overlayOn) VirtualPad.restartDevice()
-                },
-                shape = SegmentedButtonDefaults.itemShape(i, options.size),
-            ) { Text(label, maxLines = 1) }
+                selected = v == value, onClick = { onPick(v) }, shape = SegmentedButtonDefaults.itemShape(i, options.size),
+            ) { Text(name, maxLines = 1) }
         }
     }
-    Text(
-        "Xbox 360 is the most compatible. Change it only if a game does not detect the controller.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }
 
 @Composable
@@ -301,6 +316,45 @@ private fun ProfileSection(tick: Int) {
             TextButton({ dialog = "delete" }, Modifier.weight(1f), enabled = names.size > 1) { Text("Delete") }
         }
 
+        Segments("Buttons", PadStyle.entries.map { it to it.label }, profile.style) { update { style = it } }
+
+        Segments("Camera / right stick", listOf(LookMode.SWIPE to "Swipe anywhere", LookMode.STICK to "On-screen stick"), profile.lookMode) {
+            update { lookMode = it }
+        }
+        if (profile.lookMode == LookMode.SWIPE) {
+            Text(
+                "Drag any part of the screen without a button to aim, like a touchpad.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LabeledSlider("Swipe sensitivity", profile.lookSensitivity, 0.3f..3f, "${(profile.lookSensitivity * 100).roundToInt()}%") {
+                update { lookSensitivity = it }
+            }
+            LabeledSlider("Skip the game's dead zone", profile.lookAntiDeadzone, 0f..0.35f, "${(profile.lookAntiDeadzone * 100).roundToInt()}%") {
+                update { lookAntiDeadzone = it }
+            }
+            Text(
+                "Raise it if small swipes do nothing in your game; lower it if the camera jumps.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        val keys = listOf<Ctl?>(null) + Ctl.pressable
+        val keyName: (Ctl?) -> String = { it?.labelIn(profile.style) ?: "Volume" }
+        MenuRow("Volume up button", null, profile.volumeUp, keys, keyName) { update { volumeUp = it } }
+        MenuRow("Volume down button", null, profile.volumeDown, keys, keyName) { update { volumeDown = it } }
+        if (profile.volumeUp != null || profile.volumeDown != null) {
+            val ctx = LocalContext.current
+            var asked by remember { mutableIntStateOf(0) }
+            val on = remember(tick, asked) { VolumeKeysService.isEnabled(ctx) }
+            CheckRow(
+                on, "Volume buttons over games",
+                if (on) "Ready." else "Android asks for an accessibility service to see the keys while a game is open. Not needed in Bluetooth mode.",
+            ) {
+                if (!on) FilledTonalButton({ VolumeKeysService.enable(ctx); asked++ }) { Text("Turn on") }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
         LabeledSlider("Opacity", profile.opacity, 0.15f..1f, "${(profile.opacity * 100).roundToInt()}%") { update { opacity = it } }
         LabeledSlider("Size", profile.scale, 0.6f..1.5f, "${(profile.scale * 100).roundToInt()}%") { update { scale = it } }
         LabeledSlider("Stick dead zone", profile.deadzone, 0f..0.4f, "${(profile.deadzone * 100).roundToInt()}%") { update { deadzone = it } }
@@ -313,7 +367,7 @@ private fun ProfileSection(tick: Int) {
         SwitchRow("Vibrate on press", null, profile.haptics) { update { haptics = it } }
         var bubble by remember { mutableStateOf(Store.showBubble) }
         SwitchRow("Floating button", "Quick hide / show / edit while playing", bubble) { bubble = it; Store.showBubble = it }
-        TextButton({ update { resetLayout() } }) { Text("Restore Xbox 360 default layout") }
+        TextButton({ update { resetLayout() } }) { Text("Restore the default ${profile.style.label} layout") }
     }
 
     when (dialog) {

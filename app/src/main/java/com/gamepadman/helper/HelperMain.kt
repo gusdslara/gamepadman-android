@@ -2,6 +2,7 @@ package com.gamepadman.helper
 
 import com.gamepadman.core.DescriptorStyle
 import com.gamepadman.core.HidReports
+import com.gamepadman.core.WireFormat
 import com.gamepadman.uhid.UhidDevice
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -22,7 +23,8 @@ import kotlin.system.exitProcess
  * the app is connected, so a crashed/closed app never leaves a stuck controller behind.
  */
 object HelperMain {
-    const val PROTOCOL = 1
+    /** 2: Sony controllers. Raising it makes the app replace a helper left running by an older version. */
+    const val PROTOCOL = 2
     const val OP_OPEN = 1
     const val OP_INPUT = 2
     const val OP_CLOSE = 3
@@ -78,7 +80,7 @@ object HelperMain {
                     val version = input.readInt()
                     val name = input.readUTF()
                     val st = DescriptorStyle.entries.getOrElse(style) { DescriptorStyle.XPAD }
-                    val rc = dev.create(name, vendor, product, version, UhidDevice.BUS_USB, HidReports.descriptor(st))
+                    val rc = dev.create(name, vendor, product, version, UhidDevice.BUS_USB, WireFormat.of(st))
                     out.writeInt(rc); out.flush()
                 }
                 OP_CLOSE -> dev.destroy()

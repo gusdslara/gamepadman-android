@@ -3,7 +3,7 @@ package com.gamepadman.uhid
 import android.os.Process
 import com.gamepadman.IVirtualPad
 import com.gamepadman.core.DescriptorStyle
-import com.gamepadman.core.HidReports
+import com.gamepadman.core.WireFormat
 import kotlin.system.exitProcess
 
 /** Shizuku user service. Lives in a separate privileged process (uid shell or root). */
@@ -14,7 +14,7 @@ class UhidService : IVirtualPad.Stub() {
     override fun open(style: Int, vendor: Int, product: Int, version: Int, name: String?): Int {
         val st = DescriptorStyle.entries.getOrElse(style) { DescriptorStyle.XPAD }
         this.name = name ?: "Virtual Gamepad"
-        return device.create(this.name, vendor, product, version, UhidDevice.BUS_USB, HidReports.descriptor(st))
+        return device.create(this.name, vendor, product, version, UhidDevice.BUS_USB, WireFormat.of(st))
     }
 
     override fun send(report: ByteArray?) {

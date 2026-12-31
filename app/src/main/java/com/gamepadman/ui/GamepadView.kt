@@ -12,14 +12,19 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import com.gamepadman.core.Dpad
+import com.gamepadman.core.LookPad
 import com.gamepadman.core.PadState
 import com.gamepadman.core.ReportChannel
 import com.gamepadman.layout.CType
+import com.gamepadman.layout.ControlCfg
 import com.gamepadman.layout.Ctl
+import com.gamepadman.layout.LookMode
 import com.gamepadman.layout.PadProfile
+import com.gamepadman.layout.PadStyle
 import com.gamepadman.layout.Shape
 import com.gamepadman.layout.StickMode
 import kotlin.math.atan2
@@ -37,11 +42,16 @@ class GamepadView(context: Context) : View(context) {
         private const val MAX_PTR = 64
         private const val NONE = -1
         private const val IGNORED = -2
+        private const val LOOK = -3
 
         val COLOR_A = Color.rgb(0x4C, 0xC2, 0x5E)
         val COLOR_B = Color.rgb(0xE5, 0x48, 0x4D)
         val COLOR_X = Color.rgb(0x3D, 0x8B, 0xF2)
         val COLOR_Y = Color.rgb(0xEB, 0xB4, 0x0B)
+        val COLOR_CROSS = Color.rgb(0x8F, 0xB4, 0xF5)
+        val COLOR_CIRCLE = Color.rgb(0xF2, 0x70, 0x78)
+        val COLOR_SQUARE = Color.rgb(0xE5, 0x9A, 0xD0)
+        val COLOR_TRIANGLE = Color.rgb(0x5F, 0xD3, 0xB4)
         val ACCENT = Color.rgb(0xA3, 0xE6, 0x35)
     }
 
@@ -54,7 +64,9 @@ class GamepadView(context: Context) : View(context) {
 
     var profile: PadProfile = PadProfile(PadProfile.DEFAULT_NAME)
         set(value) {
-            releaseAll(); field = value; selected = -1; computeGeometry(); commit(); invalidate()
+            releaseAll(); field = value; selected = -1
+            look.sensitivity = value.lookSensitivity; look.antiDeadzone = value.lookAntiDeadzone
+            computeGeometry(); commit(); invalidate()
         }
 
     var editMode = false
@@ -85,6 +97,11 @@ class GamepadView(context: Context) : View(context) {
     private var knobY = FloatArray(16)
     private var valX = FloatArray(16)
     private var valY = FloatArray(16)
+    private val ptrX = FloatArray(MAX_PTR)
+    private val ptrY = FloatArray(MAX_PTR)
+    private val look = LookPad()
+    private var lookFrame = 0L
+    private var hardware = 0 // bit per Ctl.ordinal: buttons held by the volume keys
     private var dpadBits = 0
     private var dpadPtr = NONE
     private val state = PadState()
@@ -108,6 +125,10 @@ class GamepadView(context: Context) : View(context) {
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER; isFakeBoldText = true
     }
+    private val iconStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 2f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val picture = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val dashed = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 1.5f * density
         pathEffect = DashPathEffect(floatArrayOf(6f * density, 5f * density), 0f)
@@ -162,7 +183,7 @@ class GamepadView(context: Context) : View(context) {
         val r = c.size * profile.scale * base / 2f
         cx[i] = c.x * width
         cy[i] = c.y * height
-        if (c.ctl.shape == Shape.PILL) {
+        if (c.shape == Shape.PILL) {
             hw[i] = r * 1.25f; hh[i] = r * 0.72f
         } else {
             hw[i] = r; hh[i] = r
@@ -178,7 +199,7 @@ class GamepadView(context: Context) : View(context) {
         var bestD = Float.MAX_VALUE
         for (i in 0 until count) {
             val c = profile.controls[i]
-            if (!c.visible && !includeHidden) continue
+            if (!c.visible && !includeHidden || !profile.isActive(c)) continue
             val t = c.ctl.type
             if (buttonsOnly && t != CType.BUTTON && t != CType.TRIGGER) continue
             val slop = when (t) {
@@ -220,7 +241,12 @@ class GamepadView(context: Context) : View(context) {
     private fun pointerDown(id: Int, x: Float, y: Float) {
         if (id !in 0 until MAX_PTR) return
         val i = hit(x, y, buttonsOnly = false, includeHidden = false)
-        if (i < 0) { ptrCtl[id] = IGNORED; return }
+        if (i < 0) {
+            // Free area: in swipe mode it is a touchpad for the right stick.
+            ptrCtl[id] = if (profile.lookMode == LookMode.SWIPE) LOOK else IGNORED
+            ptrX[id] = x; ptrY[id] = y
+            return
+        }
         when (profile.controls[i].ctl.type) {
             CType.STICK -> {
                 if (stickPtr[i] != NONE) { ptrCtl[id] = IGNORED; return }
@@ -246,6 +272,15 @@ class GamepadView(context: Context) : View(context) {
     private fun pointerMove(id: Int, x: Float, y: Float) {
         if (id !in 0 until MAX_PTR) return
         val i = ptrCtl[id]
+        if (i == LOOK) {
+            look.drag((x - ptrX[id]) / density, (y - ptrY[id]) / density)
+            ptrX[id] = x; ptrY[id] = y
+            if (lookFrame == 0L && !look.idle) {
+                lookFrame = System.nanoTime()
+                Choreographer.getInstance().postFrameCallback(lookTick)
+            }
+            return
+        }
         if (i < 0) return
         when (profile.controls[i].ctl.type) {
             CType.STICK -> { updateStick(i, x, y); invalidate() }
@@ -279,7 +314,31 @@ class GamepadView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Runs once per frame only while a drag is being turned into stick movement. */
+    private val lookTick = object : Choreographer.FrameCallback {
+        override fun doFrame(now: Long) {
+            if (lookFrame == 0L) return
+            look.step(((now - lookFrame) / 1e9f).coerceIn(0.002f, 0.05f))
+            lookFrame = now
+            commit()
+            if (look.idle) lookFrame = 0L else Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    /** Presses or releases [ctl] from a physical key (volume buttons), even if it is hidden on screen. */
+    fun pressHardware(ctl: Ctl, down: Boolean) {
+        val bit = 1 shl ctl.ordinal
+        val next = if (down) hardware or bit else hardware and bit.inv()
+        if (next == hardware) return
+        hardware = next
+        commit(); invalidate()
+    }
+
+    private fun isPressed(i: Int) = pressCount[i] > 0 || hardware and (1 shl profile.controls[i].ctl.ordinal) != 0
+
     fun releaseAll() {
+        look.reset(); lookFrame = 0L; hardware = 0
+        Choreographer.getInstance().removeFrameCallback(lookTick)
         ptrCtl.fill(NONE)
         pressCount.fill(0)
         stickPtr.fill(NONE)
@@ -360,14 +419,16 @@ class GamepadView(context: Context) : View(context) {
         if (!editMode) {
             for (i in 0 until count) {
                 val c = profile.controls[i].ctl
+                if (!isPressed(i) && c.isPressable) continue
                 when (c) {
                     Ctl.LS -> { s.lx = valX[i]; s.ly = valY[i] }
                     Ctl.RS -> { s.rx = valX[i]; s.ry = valY[i] }
-                    Ctl.LT -> if (pressCount[i] > 0) s.lt = 1f
-                    Ctl.RT -> if (pressCount[i] > 0) s.rt = 1f
-                    else -> if (c.bit >= 0 && pressCount[i] > 0) s.buttons = s.buttons or (1 shl c.bit)
+                    Ctl.LT -> s.lt = 1f
+                    Ctl.RT -> s.rt = 1f
+                    else -> if (c.bit >= 0) s.buttons = s.buttons or (1 shl c.bit)
                 }
             }
+            if (!look.idle) { s.rx = look.x; s.ry = look.y }
             s.dpad = dpadBits
         }
         output?.publish(s)
@@ -443,6 +504,7 @@ class GamepadView(context: Context) : View(context) {
         var score = 0f
         val tmp = RectF()
         for (i in 0 until count) {
+            if (!profile.isActive(profile.controls[i])) continue
             tmp.set(cx[i] - hw[i], cy[i] - hh[i], cx[i] + hw[i], cy[i] + hh[i])
             if (tmp.intersect(r)) score += tmp.width() * tmp.height() * (if (i == selected) 12f else 1f)
         }
@@ -463,6 +525,15 @@ class GamepadView(context: Context) : View(context) {
         onLayoutEdited?.invoke(); onSelectionChanged?.invoke(c.ctl); invalidate()
     }
 
+    /** Changes the look of the selected control in the editor. */
+    fun editSelected(block: ControlCfg.() -> Unit) {
+        if (selected < 0) return
+        profile.controls[selected].block()
+        geometryOf(selected); onLayoutEdited?.invoke(); invalidate()
+    }
+
+    fun selectedCfg(): ControlCfg? = if (selected >= 0) profile.controls[selected] else null
+
     fun refreshProfile() {
         computeGeometry(); invalidate()
     }
@@ -476,12 +547,13 @@ class GamepadView(context: Context) : View(context) {
         if (editMode) drawGrid(canvas)
         for (i in 0 until count) {
             val c = profile.controls[i]
-            if (!c.visible && !editMode) continue
-            val alpha = if (c.visible) op else op * 0.35f
+            if (!c.visible && !editMode || !profile.isActive(c)) continue
+            val own = c.opacity ?: op
+            val alpha = if (c.visible) own else own * 0.35f
             when (c.ctl.type) {
                 CType.STICK -> drawStick(canvas, i, alpha)
                 CType.DPAD -> drawDpad(canvas, i, alpha)
-                CType.BUTTON, CType.TRIGGER -> drawButton(canvas, i, c.ctl, alpha)
+                CType.BUTTON, CType.TRIGGER -> drawButton(canvas, i, c, alpha)
             }
             if (editMode) {
                 if (!c.visible) {
@@ -566,53 +638,172 @@ class GamepadView(context: Context) : View(context) {
         canvas.drawPath(path, fill)
     }
 
-    private fun drawButton(canvas: Canvas, i: Int, ctl: Ctl, alpha: Float) {
-        val pressed = pressCount[i] > 0
+    private fun tintOf(c: ControlCfg): Int = c.color ?: when (profile.style) {
+        PadStyle.XBOX -> when (c.ctl) {
+            Ctl.A -> COLOR_A; Ctl.B -> COLOR_B; Ctl.X -> COLOR_X; Ctl.Y -> COLOR_Y; else -> ACCENT
+        }
+        PadStyle.PLAYSTATION -> when (c.ctl) {
+            Ctl.A -> COLOR_CROSS; Ctl.B -> COLOR_CIRCLE; Ctl.X -> COLOR_SQUARE; Ctl.Y -> COLOR_TRIANGLE; else -> ACCENT
+        }
+        PadStyle.NINTENDO -> if (c.ctl.isFace) Color.rgb(236, 239, 244) else ACCENT
+    }
+
+    /** Traces the shape of a control into [canvas] with [paint]. */
+    private fun drawShape(canvas: Canvas, shape: Shape, x: Float, y: Float, w: Float, h: Float, paint: Paint) {
+        rect.set(x - w, y - h, x + w, y + h)
+        val r = when (shape) {
+            Shape.CIRCLE, Shape.PILL -> h
+            Shape.ROUNDED -> h * 0.42f
+            Shape.SQUARE -> h * 0.1f
+        }
+        canvas.drawRoundRect(rect, r, r, paint)
+    }
+
+    private fun drawButton(canvas: Canvas, i: Int, c: ControlCfg, alpha: Float) {
+        val ctl = c.ctl
+        val pressed = isPressed(i)
         val x = cx[i]; val y = cy[i]
-        val tint = when (ctl) {
-            Ctl.A -> COLOR_A; Ctl.B -> COLOR_B; Ctl.X -> COLOR_X; Ctl.Y -> COLOR_Y
-            else -> ACCENT
+        val tint = tintOf(c)
+        val tinted = ctl.isFace || c.color != null
+        val dark = Color.rgb(16, 18, 22)
+        val icon = c.icon
+        val image = icon?.takeIf { it.startsWith(ControlCfg.IMG) }?.let { IconStore.bitmap(it.removePrefix(ControlCfg.IMG)) }
+        val shape = icon?.takeIf { it.startsWith(ControlCfg.LIB) }?.let { ActionIcons.path(it.removePrefix(ControlCfg.LIB)) }
+        val hasIcon = image != null || shape != null // an image that is gone falls back to the plain button
+        val framed = !hasIcon || c.frame
+        if (framed) {
+            if (pressed) { fill.color = tint; fill.alpha = a(alpha * 0.9f) } else baseFill(alpha)
+            drawShape(canvas, c.shape, x, y, hw[i], hh[i], fill)
+            if (tinted && !pressed) { stroke.color = tint; stroke.alpha = a(alpha) } else baseStroke(alpha)
+            drawShape(canvas, c.shape, x, y, hw[i], hh[i], stroke)
         }
-        val isFace = ctl == Ctl.A || ctl == Ctl.B || ctl == Ctl.X || ctl == Ctl.Y
-        if (pressed) { fill.color = tint; fill.alpha = a(alpha * 0.9f) } else baseFill(alpha)
-        if (ctl.shape == Shape.PILL) {
-            rect.set(x - hw[i], y - hh[i], x + hw[i], y + hh[i])
-            canvas.drawRoundRect(rect, hh[i], hh[i], fill)
-            baseStroke(alpha); canvas.drawRoundRect(rect, hh[i], hh[i], stroke)
-        } else {
-            canvas.drawCircle(x, y, hw[i], fill)
-            if (isFace && !pressed) { stroke.color = tint; stroke.alpha = a(alpha) } else baseStroke(alpha)
-            canvas.drawCircle(x, y, hw[i], stroke)
+        val fg = if (pressed && framed) dark else if (tinted || pressed) tint else Color.WHITE
+        // Labels stay readable at low opacity, unless this button got its own opacity.
+        val ink = if (c.opacity == null) alpha.coerceAtLeast(0.5f) else alpha
+        if (!hasIcon) { drawGlyph(canvas, ctl, x, y, hh[i], fg, ink); return }
+        val k = if (pressed && !framed) 0.92f else 1f // no background to light up: press the image itself
+        val side = (if (framed) 0.62f else 1f) * k
+        if (image != null) {
+            val f = min(2f * hw[i] / image.width, 2f * hh[i] / image.height) * side / 2f
+            rect.set(x - image.width * f, y - image.height * f, x + image.width * f, y + image.height * f)
+            picture.alpha = a(if (framed) ink else alpha)
+            canvas.drawBitmap(image, null, rect, picture)
+        } else if (shape != null) {
+            val f = 2f * hh[i] * side / ActionIcons.SIZE
+            canvas.save()
+            canvas.translate(x - ActionIcons.SIZE / 2f * f, y - ActionIcons.SIZE / 2f * f)
+            canvas.scale(f, f)
+            iconStroke.color = fg; iconStroke.alpha = a(ink)
+            canvas.drawPath(shape, iconStroke)
+            canvas.restore()
         }
-        val fg = if (pressed) Color.rgb(16, 18, 22) else if (isFace) tint else Color.WHITE
-        val r = hh[i]
+        if (c.badge) drawBadge(canvas, i, c, pressed, ink)
+    }
+
+    /** The original button, small, on the top right corner: what to look for when the game says "press X". */
+    private fun drawBadge(canvas: Canvas, i: Int, c: ControlCfg, pressed: Boolean, alpha: Float) {
+        val r = (hh[i] * 0.36f).coerceAtLeast(9f * density)
+        val d = if (c.shape == Shape.CIRCLE && c.frame) 0.72f else 0.92f
+        val bx = cx[i] + hw[i] * d
+        val by = cy[i] - hh[i] * d
+        val tint = tintOf(c)
+        val label = c.ctl.labelIn(profile.style)
+        val w = if (c.ctl.isFace || label.length < 2) r else r * 1.25f
+        fill.color = if (pressed) tint else Color.rgb(16, 18, 22); fill.alpha = a(alpha.coerceAtLeast(0.85f))
+        drawShape(canvas, Shape.PILL, bx, by, w, r, fill)
+        stroke.color = tint; stroke.alpha = a(alpha)
+        stroke.strokeWidth = 1.2f * density
+        drawShape(canvas, Shape.PILL, bx, by, w, r, stroke)
+        drawGlyph(canvas, c.ctl, bx, by, r, if (pressed) Color.rgb(16, 18, 22) else if (c.ctl.isFace) tint else Color.WHITE, alpha)
+        stroke.strokeWidth = 2f * density
+    }
+
+    /** The mark printed on the real button, in the profile's style, centred in a circle of radius [r]. */
+    private fun drawGlyph(canvas: Canvas, ctl: Ctl, x: Float, y: Float, r: Float, color: Int, alpha: Float) {
+        when (profile.style) {
+            PadStyle.XBOX -> when (ctl) {
+                Ctl.START -> return glyphLines(canvas, x, y, r, color, alpha)
+                Ctl.BACK -> return glyphWindows(canvas, x, y, r, color, alpha)
+                Ctl.GUIDE -> return glyphGuide(canvas, x, y, r, color, alpha)
+                else -> Unit
+            }
+            PadStyle.PLAYSTATION -> when (ctl) {
+                Ctl.A, Ctl.B, Ctl.X, Ctl.Y -> return glyphPlayStation(canvas, ctl, x, y, r, color, alpha)
+                Ctl.START -> return glyphLines(canvas, x, y, r, color, alpha)
+                Ctl.BACK -> return glyphCreate(canvas, x, y, r, color, alpha)
+                else -> Unit
+            }
+            PadStyle.NINTENDO -> when (ctl) {
+                Ctl.START, Ctl.BACK -> return glyphPlusMinus(canvas, ctl == Ctl.START, x, y, r, color, alpha)
+                Ctl.GUIDE -> return glyphHome(canvas, x, y, r, color, alpha)
+                else -> Unit
+            }
+        }
+        val label = ctl.labelIn(profile.style)
+        text.color = color; text.alpha = a(alpha)
+        text.textSize = if (label.length == 1) r * 0.95f else r * 0.72f
+        canvas.drawText(label, x, y - (text.descent() + text.ascent()) / 2f, text)
+    }
+
+    private fun glyphPlayStation(canvas: Canvas, ctl: Ctl, x: Float, y: Float, r: Float, color: Int, alpha: Float) {
+        stroke.color = color; stroke.alpha = a(alpha)
+        val s = r * 0.40f
         when (ctl) {
-            Ctl.START -> glyphLines(canvas, x, y, r, fg, alpha)
-            Ctl.BACK -> glyphWindows(canvas, x, y, r, fg, alpha)
-            Ctl.GUIDE -> glyphGuide(canvas, x, y, r, fg, alpha)
+            Ctl.A -> {
+                canvas.drawLine(x - s, y - s, x + s, y + s, stroke)
+                canvas.drawLine(x - s, y + s, x + s, y - s, stroke)
+            }
+            Ctl.B -> canvas.drawCircle(x, y, s * 1.12f, stroke)
+            Ctl.X -> canvas.drawRect(x - s, y - s, x + s, y + s, stroke)
             else -> {
-                text.color = fg; text.alpha = a(alpha.coerceAtLeast(0.5f))
-                text.textSize = if (ctl.label.length == 1) r * 0.95f else r * 0.72f
-                canvas.drawText(ctl.label, x, y - (text.descent() + text.ascent()) / 2f, text)
+                val t = s * 1.25f
+                path.reset()
+                path.moveTo(x, y - t); path.lineTo(x + t * 0.95f, y + t * 0.62f); path.lineTo(x - t * 0.95f, y + t * 0.62f); path.close()
+                canvas.drawPath(path, stroke)
             }
         }
     }
 
+    private fun glyphCreate(canvas: Canvas, x: Float, y: Float, r: Float, color: Int, alpha: Float) {
+        stroke.color = color; stroke.alpha = a(alpha)
+        val b = y + r * 0.30f
+        canvas.drawLine(x, b, x, y - r * 0.42f, stroke)
+        canvas.drawLine(x - r * 0.20f, b, x - r * 0.42f, y - r * 0.28f, stroke)
+        canvas.drawLine(x + r * 0.20f, b, x + r * 0.42f, y - r * 0.28f, stroke)
+    }
+
+    private fun glyphPlusMinus(canvas: Canvas, plus: Boolean, x: Float, y: Float, r: Float, color: Int, alpha: Float) {
+        stroke.color = color; stroke.alpha = a(alpha)
+        val s = r * 0.42f
+        canvas.drawLine(x - s, y, x + s, y, stroke)
+        if (plus) canvas.drawLine(x, y - s, x, y + s, stroke)
+    }
+
+    private fun glyphHome(canvas: Canvas, x: Float, y: Float, r: Float, color: Int, alpha: Float) {
+        stroke.color = color; stroke.alpha = a(alpha)
+        val s = r * 0.46f
+        path.reset()
+        path.moveTo(x - s, y); path.lineTo(x, y - s); path.lineTo(x + s, y)
+        path.moveTo(x - s * 0.68f, y - s * 0.2f); path.lineTo(x - s * 0.68f, y + s * 0.85f)
+        path.lineTo(x + s * 0.68f, y + s * 0.85f); path.lineTo(x + s * 0.68f, y - s * 0.2f)
+        canvas.drawPath(path, stroke)
+    }
+
     private fun glyphLines(canvas: Canvas, x: Float, y: Float, r: Float, color: Int, alpha: Float) {
-        stroke.color = color; stroke.alpha = a(alpha.coerceAtLeast(0.5f))
+        stroke.color = color; stroke.alpha = a(alpha)
         val w = r * 0.42f; val g = r * 0.26f
         for (k in -1..1) canvas.drawLine(x - w, y + k * g, x + w, y + k * g, stroke)
     }
 
     private fun glyphWindows(canvas: Canvas, x: Float, y: Float, r: Float, color: Int, alpha: Float) {
-        stroke.color = color; stroke.alpha = a(alpha.coerceAtLeast(0.5f))
+        stroke.color = color; stroke.alpha = a(alpha)
         val s = r * 0.34f; val o = r * 0.14f
         rect.set(x - s - o, y - s - o, x + s - o, y + s - o); canvas.drawRoundRect(rect, s * 0.3f, s * 0.3f, stroke)
         rect.set(x - s + o, y - s + o, x + s + o, y + s + o); canvas.drawRoundRect(rect, s * 0.3f, s * 0.3f, stroke)
     }
 
     private fun glyphGuide(canvas: Canvas, x: Float, y: Float, r: Float, color: Int, alpha: Float) {
-        stroke.color = color; stroke.alpha = a(alpha.coerceAtLeast(0.5f))
+        stroke.color = color; stroke.alpha = a(alpha)
         canvas.drawCircle(x, y, r * 0.48f, stroke)
         val d = r * 0.26f
         canvas.drawLine(x - d, y - d, x + d, y + d, stroke)

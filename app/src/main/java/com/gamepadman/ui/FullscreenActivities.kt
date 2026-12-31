@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -18,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import com.gamepadman.bt.BtGamepad
 import com.gamepadman.core.PadHub
 import com.gamepadman.layout.Store
+import com.gamepadman.service.VolumeKeys
 import kotlinx.coroutines.launch
 
 private fun ComponentActivity.immersive() {
@@ -113,8 +115,17 @@ class ControllerActivity : ComponentActivity() {
         if (hasFocus) immersive()
     }
 
+    /** Volume keys act as controller buttons here; no accessibility service needed in our own screen. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = VolumeKeys.handle(event) || super.dispatchKeyEvent(event)
+
+    override fun onResume() {
+        super.onResume()
+        VolumeKeys.attach(panel.pad)
+    }
+
     override fun onPause() {
         super.onPause()
+        VolumeKeys.detach(panel.pad)
         panel.pad.releaseAll()
         PadHub.bluetooth.neutral()
     }

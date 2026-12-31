@@ -20,6 +20,11 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <!-- "Find a device": only used to pair with a TV or PC from the phone, never for location. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
 
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen.multitouch" android:required="false" />
@@ -66,6 +71,26 @@
         <activity
             android:name=".ui.ActivationActivity"
             android:launchMode="singleTop" />
+
+        <activity
+            android:name=".ui.IconPickActivity"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.GamepadMan.Transparent" />
+
+        <service
+            android:name=".service.VolumeKeysService"
+            android:exported="false"
+            android:label="@string/volume_keys_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/volume_keys_service" />
+        </service>
 
         <service
             android:name=".adb.PairingService"

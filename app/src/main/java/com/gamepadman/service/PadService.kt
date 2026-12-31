@@ -165,6 +165,7 @@ class PadService : Service() {
             panel = PadPanel(this, PadHub.local).apply {
                 setProfile(Store.active())
                 onEditFinished = { publishState() }
+                onPickerOpen = { open -> setPanelTouchable(!open) }
             }
         }
         attachPanel()
@@ -213,12 +214,23 @@ class PadService : Service() {
         if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
     }
 
+    /** An invisible overlay still takes every touch, so it must let them through for the image picker. */
+    private fun setPanelTouchable(on: Boolean) {
+        val p = panel ?: return
+        if (!panelAttached) return
+        val lp = p.layoutParams as WindowManager.LayoutParams
+        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        lp.flags = if (on) lp.flags and flag.inv() else lp.flags or flag
+        runCatching { wm.updateViewLayout(p, lp) }
+    }
+
     private fun attachPanel() {
         val p = panel ?: return
         if (panelAttached) return
         try {
             wm.addView(p, panelParams())
             panelAttached = true
+            VolumeKeys.attach(p.pad)
         } catch (t: Throwable) {
             android.util.Log.e("GamepadMan", "addView failed", t)
         }
@@ -229,6 +241,7 @@ class PadService : Service() {
         val p = panel ?: return
         if (!panelAttached) return
         if (p.isEditing) p.finishEdit(false)
+        VolumeKeys.detach(p.pad)
         runCatching { wm.removeViewImmediate(p) } // view releases every input on detach
         panelAttached = false
         PadHub.local.neutral()

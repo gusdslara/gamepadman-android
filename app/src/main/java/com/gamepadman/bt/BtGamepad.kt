@@ -22,8 +22,9 @@ import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.Executor
 
 /**
- * Turns the phone into a Bluetooth HID gamepad (Android 9+ BluetoothHidDevice API).
- * The host (PC, TV, tablet, another phone) pairs with the phone and sees a standard gamepad.
+ * Turns the phone into a Bluetooth gamepad for a PC, TV, tablet or another phone. What it looks like
+ * is [Store.btKind]: a known controller over Bluetooth LE ([BleGamepad]), or a standard gamepad over
+ * Bluetooth Classic (BluetoothHidDevice, Android 9+), handled here.
  */
 @SuppressLint("MissingPermission")
 object BtGamepad {
@@ -41,12 +42,14 @@ object BtGamepad {
     private var host: BluetoothDevice? = null
     private var registered = false
     private var wanted = false
+    private var le: BleGamepad? = null
 
     private val descriptor by lazy { HidReports.descriptor(DescriptorStyle.STANDARD, HidReports.BT_REPORT_ID) }
 
     fun hasPermission(c: Context): Boolean =
         Build.VERSION.SDK_INT < 31 ||
-            c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+            listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+                .all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     private fun adapter(c: Context): BluetoothAdapter? =
         (c.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -61,6 +64,13 @@ object BtGamepad {
         val ad = adapter(app)
         if (ad == null) { _status.value = Status(Phase.UNSUPPORTED, message = "This device has no Bluetooth"); return }
         if (!ad.isEnabled) { _status.value = Status(Phase.BT_DISABLED); return }
+        val kind = Store.btKind
+        if (kind.le) {
+            if (le != null) return
+            _status.value = Status(Phase.STARTING)
+            le = BleGamepad(app, kind) { _status.value = it }.also { it.open() }
+            return
+        }
         if (hid != null) { if (!registered) register() else publishReady(); return }
         _status.value = Status(Phase.STARTING)
         val ok = try {
@@ -74,6 +84,7 @@ object BtGamepad {
     fun stop() {
         wanted = false
         PadHub.bluetooth.setSink(null)
+        le?.close(); le = null
         val h = hid
         val c = ctx
         try {
@@ -103,7 +114,11 @@ object BtGamepad {
         }
     }
 
+    /** Bluetooth LE only: forgets the current host and waits for another. */
+    fun pairAgain() { le?.pairAgain() }
+
     fun disconnect() {
+        le?.let { it.disconnect(); return }
         val h = hid ?: return
         host?.let { runCatching { h.disconnect(it) } }
     }
@@ -128,7 +143,8 @@ object BtGamepad {
         val h = hid ?: return
         val sdp = BluetoothHidDeviceAppSdpSettings(
             Store.btName, "Gamepad", "GamepadMan",
-            (BluetoothHidDevice.SUBCLASS1_NONE.toInt() or BluetoothHidDevice.SUBCLASS2_GAMEPAD.toInt()).toByte(),
+            if (Store.btKind == BtKind.TV_REMOTE) BluetoothHidDevice.SUBCLASS1_COMBO
+            else (BluetoothHidDevice.SUBCLASS1_NONE.toInt() or BluetoothHidDevice.SUBCLASS2_GAMEPAD.toInt()).toByte(),
             descriptor,
         )
         val ok = try {

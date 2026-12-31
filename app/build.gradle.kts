@@ -15,8 +15,8 @@ android {
         applicationId = "com.gamepadman"
         minSdk = 28
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.3.2"
+        versionCode = 7
+        versionName = "1.4.0"
         // Conscrypt ships native code; phones only (keeps the APK small).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -79,4 +79,7 @@ dependencies {
 
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517") // the android.jar one is a stub
 }

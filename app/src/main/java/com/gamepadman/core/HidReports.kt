@@ -7,8 +7,9 @@ import kotlin.math.roundToInt
  * Vendor_045e_Product_028e/02ea.kl key layouts, exactly like a real wired Xbox 360/One pad.
  * STANDARD: right stick on Z/Rz, triggers on Brake/Accelerator. Works with Android's Generic.kl
  * and with PCs/TVs when used over Bluetooth.
+ * The others copy the report format of a real controller byte for byte, see [WireFormat].
  */
-enum class DescriptorStyle { XPAD, STANDARD }
+enum class DescriptorStyle { XPAD, STANDARD, DUALSHOCK4_USB, DUALSENSE_USB, XBOX_LE, DUALSENSE_LE }
 
 enum class Identity(
     val label: String,
@@ -20,6 +21,14 @@ enum class Identity(
 ) {
     XBOX_360("Xbox 360 Controller", "Microsoft X-Box 360 pad", 0x045E, 0x028E, 0x0114, DescriptorStyle.XPAD),
     XBOX_ONE("Xbox One Controller", "Microsoft X-Box One S pad", 0x045E, 0x02EA, 0x0408, DescriptorStyle.XPAD),
+    DUALSHOCK4(
+        "DualShock 4", "Sony Interactive Entertainment Wireless Controller",
+        0x054C, 0x09CC, 0x0100, DescriptorStyle.DUALSHOCK4_USB,
+    ),
+    DUALSENSE(
+        "DualSense", "Sony Interactive Entertainment DualSense Wireless Controller",
+        0x054C, 0x0CE6, 0x0100, DescriptorStyle.DUALSENSE_USB,
+    ),
     GENERIC("Generic HID Gamepad", "GamepadMan Virtual Gamepad", 0x1209, 0x5042, 0x0100, DescriptorStyle.STANDARD);
 
     companion object {

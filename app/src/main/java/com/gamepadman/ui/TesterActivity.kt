@@ -85,6 +85,7 @@ class TesterActivity : ComponentActivity(), InputManager.InputDeviceListener {
         if (event.action == KeyEvent.ACTION_DOWN) pressed[event.keyCode] = true
         else if (event.action == KeyEvent.ACTION_UP) pressed.remove(event.keyCode)
         lastEvent.value = "${KeyEvent.keyCodeToString(event.keyCode)} ${if (event.action == KeyEvent.ACTION_DOWN) "down" else "up"} — ${event.device?.name}"
+        android.util.Log.d("PadTest", lastEvent.value)
         return true
     }
 
@@ -93,6 +94,7 @@ class TesterActivity : ComponentActivity(), InputManager.InputDeviceListener {
             return super.dispatchGenericMotionEvent(ev)
         }
         for (a in AXES) axes[a] = ev.getAxisValue(a)
+        android.util.Log.d("PadTest", AXES.joinToString(" ") { "%s=%.2f".format(MotionEvent.axisToString(it).removePrefix("AXIS_"), axes[it]) })
         return true
     }
 

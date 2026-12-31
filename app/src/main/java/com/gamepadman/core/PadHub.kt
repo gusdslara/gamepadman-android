@@ -71,12 +71,13 @@ class ReportChannel(private val handler: Handler) {
 }
 
 object PadHub {
-    private val thread = HandlerThread("pad-output", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
-    private val handler = Handler(thread.looper)
+    // One thread each: the Bluetooth sink may wait for the radio, and that must not delay the local pad.
+    private fun handler(name: String) =
+        Handler(HandlerThread(name, Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }.looper)
 
     /** Virtual controller on this phone (overlay mode). */
-    val local = ReportChannel(handler)
+    val local = ReportChannel(handler("pad-output"))
 
     /** Bluetooth HID host (phone-as-controller mode). */
-    val bluetooth = ReportChannel(handler)
+    val bluetooth = ReportChannel(handler("pad-bluetooth"))
 }

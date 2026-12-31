@@ -24,7 +24,15 @@ object Store {
             val arr = JSONArray(prefs.getString("profiles", "[]"))
             for (i in 0 until arr.length()) profiles.add(PadProfile.fromJson(arr.getJSONObject(i)))
         }
-        if (profiles.isEmpty()) profiles.add(PadProfile(PadProfile.DEFAULT_NAME))
+        if (profiles.isEmpty()) profiles.add(PadProfile.builtIn(PadStyle.XBOX))
+        // Once per install: the other ready-made layouts, also for people updating from an older version.
+        if (!prefs.getBoolean("seededStyles", false)) {
+            for (st in listOf(PadStyle.PLAYSTATION, PadStyle.NINTENDO)) {
+                if (profiles.none { it.name == st.label }) profiles.add(PadProfile.builtIn(st))
+            }
+            persist()
+            prefs.edit().putBoolean("seededStyles", true).apply()
+        }
     }
 
     private fun persist() {
@@ -70,6 +78,10 @@ object Store {
         return "$base $n"
     }
 
+    /** Image files used by any profile. */
+    fun usedImages(): Set<String> = profiles.flatMap { p -> p.controls.mapNotNull { it.icon } }
+        .filter { it.startsWith(ControlCfg.IMG) }.map { it.removePrefix(ControlCfg.IMG) }.toSet()
+
     fun createProfile(name: String, from: PadProfile? = null): String {
         val unique = uniqueName(name.trim().ifEmpty { "Profile" })
         val p = from?.copy(unique) ?: PadProfile(unique)
@@ -99,6 +111,20 @@ object Store {
     var identity: Identity
         get() = Identity.of(prefs.getString("identity", null))
         set(v) { prefs.edit().putString("identity", v.name).apply(); notifyChanged() }
+
+    /** What this phone presents itself as in Bluetooth mode. */
+    var btKind: com.gamepadman.bt.BtKind
+        get() {
+            val saved = prefs.getString("btKind", null)
+            // Someone who already paired with the older versions keeps the mode that works for them.
+            return if (saved == null && btLastHost != null) com.gamepadman.bt.BtKind.STANDARD else com.gamepadman.bt.BtKind.of(saved)
+        }
+        set(v) { prefs.edit().putString("btKind", v.name).apply(); notifyChanged() }
+
+    /** Hosts paired over Bluetooth LE, see BleGamepad. */
+    var bleHosts: Set<String>
+        get() = prefs.getStringSet("bleHosts", emptySet())!!.toSet()
+        set(v) { prefs.edit().putStringSet("bleHosts", v).apply() }
 
     var btName: String
         get() = prefs.getString("btName", "Xbox Wireless Controller") ?: "Xbox Wireless Controller"

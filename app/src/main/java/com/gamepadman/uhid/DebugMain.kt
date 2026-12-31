@@ -5,10 +5,11 @@ import com.gamepadman.core.Dpad
 import com.gamepadman.core.HidReports
 import com.gamepadman.core.Identity
 import com.gamepadman.core.PadState
+import com.gamepadman.core.WireFormat
 
 /**
  * Self test without Shizuku (run from `adb shell`):
- *   CLASSPATH=<path of base.apk> app_process /system/bin com.gamepadman.uhid.DebugMain [seconds] [XBOX_360|XBOX_ONE|GENERIC]
+ *   CLASSPATH=<path of base.apk> app_process /system/bin com.gamepadman.uhid.DebugMain [seconds] [XBOX_360|XBOX_ONE|DUALSHOCK4|DUALSENSE|GENERIC]
  * Creates the virtual controller and cycles through every input.
  */
 object DebugMain {
@@ -17,7 +18,7 @@ object DebugMain {
         val seconds = args.firstOrNull()?.toIntOrNull() ?: 20
         val id = Identity.of(args.getOrNull(1))
         val dev = UhidDevice()
-        val rc = dev.create(id.deviceName, id.vendor, id.product, id.version, UhidDevice.BUS_USB, HidReports.descriptor(id.style))
+        val rc = dev.create(id.deviceName, id.vendor, id.product, id.version, UhidDevice.BUS_USB, WireFormat.of(id.style))
         println("create rc=$rc err=${dev.lastError}")
         if (rc != 0) return
         val s = PadState()

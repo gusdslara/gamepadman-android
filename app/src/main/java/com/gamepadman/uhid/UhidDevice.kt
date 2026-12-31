@@ -4,6 +4,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
+import com.gamepadman.core.WireFormat
 import java.io.FileDescriptor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -36,13 +37,15 @@ class UhidDevice {
     @Volatile var started = false; private set
     @Volatile var opened = false; private set
     @Volatile var lastError: String = ""; private set
-    private val inputBuf = ByteArray(6 + 64)
+    @Volatile private var wire: WireFormat? = null
+    private val inputBuf = ByteArray(6 + 128)
 
     val isCreated: Boolean get() = fd != null
 
     /** Returns 0 on success, otherwise errno. */
-    fun create(name: String, vendor: Int, product: Int, version: Int, bus: Int, descriptor: ByteArray): Int = synchronized(lock) {
+    fun create(name: String, vendor: Int, product: Int, version: Int, bus: Int, format: WireFormat): Int = synchronized(lock) {
         destroyLocked()
+        val descriptor = format.descriptor
         val f = try {
             Os.open("/dev/uhid", OsConstants.O_RDWR or OsConstants.O_CLOEXEC, 0)
         } catch (e: ErrnoException) {
@@ -68,6 +71,7 @@ class UhidDevice {
             runCatching { Os.close(f) }
             return e.errno
         }
+        wire = format
         fd = f
         running = true
         started = false
@@ -77,15 +81,18 @@ class UhidDevice {
         0
     }
 
-    /** Sends one input report (payload without report id). */
-    fun input(report: ByteArray) {
+    /** Sends the app's 13-byte report, translated to what this controller puts on the wire. */
+    fun input(canonical: ByteArray) {
         synchronized(lock) {
             val f = fd ?: return
-            val n = report.size.coerceAtMost(inputBuf.size - 6)
+            val r = (wire ?: return).encode(canonical)
+            var at = 6
+            if (r.id != 0) inputBuf[at++] = r.id.toByte()
+            System.arraycopy(r.data, 0, inputBuf, at, r.data.size)
+            val n = at - 6 + r.data.size
             putIntLE(inputBuf, 0, UHID_INPUT2)
             inputBuf[4] = (n and 0xFF).toByte()
             inputBuf[5] = ((n shr 8) and 0xFF).toByte()
-            System.arraycopy(report, 0, inputBuf, 6, n)
             try {
                 Os.write(f, inputBuf, 0, 6 + n)
             } catch (e: ErrnoException) {
@@ -127,7 +134,7 @@ class UhidDevice {
                     UHID_STOP -> started = false
                     UHID_OPEN -> opened = true
                     UHID_CLOSE -> opened = false
-                    UHID_GET_REPORT -> reply(f, UHID_GET_REPORT_REPLY, bb.getInt(4), OsConstants.EIO)
+                    UHID_GET_REPORT -> replyFeature(f, bb.getInt(4), buf[8].toInt() and 0xFF)
                     UHID_SET_REPORT -> reply(f, UHID_SET_REPORT_REPLY, bb.getInt(4), 0)
                 }
             } catch (e: ErrnoException) {
@@ -136,6 +143,22 @@ class UhidDevice {
             } catch (_: Throwable) {
                 break
             }
+        }
+    }
+
+    /** Sony drivers read the address, firmware and calibration before they accept the controller. */
+    private fun replyFeature(f: FileDescriptor, id: Int, report: Int) {
+        val data = wire?.feature(report)
+        if (data == null) { reply(f, UHID_GET_REPORT_REPLY, id, OsConstants.EIO); return }
+        val b = ByteBuffer.allocate(12 + 1 + data.size).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(0, UHID_GET_REPORT_REPLY)
+        b.putInt(4, id)
+        b.putShort(8, 0)
+        b.putShort(10, (data.size + 1).toShort())
+        b.put(12, report.toByte())
+        System.arraycopy(data, 0, b.array(), 13, data.size)
+        synchronized(lock) {
+            if (fd === f) runCatching { Os.write(f, b.array(), 0, b.capacity()) }
         }
     }
 
