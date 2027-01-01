@@ -49,12 +49,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import com.gamepadman.R
 import com.gamepadman.adb.Activator
 import com.gamepadman.adb.PairingService
 import com.gamepadman.core.VirtualPad
 import com.gamepadman.layout.Store
+import com.gamepadman.service.PadService
 import com.gamepadman.uhid.ShizukuBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -67,13 +74,19 @@ class ActivationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { PadTheme { Surface(Modifier.fillMaxSize()) { ActivationScreen(resumeTick.intValue) } } }
+        setContent { PadTheme { ActivationScreen(resumeTick.intValue) } }
     }
 
     override fun onResume() {
         super.onResume()
         ShizukuBridge.refresh()
         resumeTick.intValue++
+        PadService.front = Front.APP // the overlay steps aside, or it would cover these buttons
+    }
+
+    override fun onPause() {
+        super.onPause()
+        PadService.front = Front.OTHER
     }
 }
 
@@ -110,7 +123,9 @@ private fun ActivationScreen(tick: Int) {
         if (!VirtualPad.usingHelper) Activator.setHelperAlive(withContext(Dispatchers.IO) { Activator.probeHelper() })
     }
 
-    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // the code is normally typed in a notification; without it, the field of step 3 is the way
+        if (!granted) message = "Notifications are off, so type the pairing code in step 3, with Settings open in split screen." to true
         PairingService.start(ctx); openDevSettings(ctx)
     }
 
@@ -123,144 +138,171 @@ private fun ActivationScreen(tick: Int) {
             message = if (r.isSuccess) "Helper running. You can start the overlay now." to false
             else (r.exceptionOrNull()?.message ?: "Failed") to true
             working = false; refresh++
-            if (r.isSuccess && com.gamepadman.service.PadService.state.value.overlay) VirtualPad.start()
+            if (r.isSuccess && PadService.state.value.overlay) VirtualPad.start()
         }
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().systemBarsPadding(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item {
-            Column {
-                Text("Activation", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(
-                    "One-time setup, all inside GamepadMan — no PC, no root, no extra apps. Android only lets debugging tools " +
-                        "create controllers, so GamepadMan uses the phone's own Wireless debugging to start a tiny helper.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        item {
-            Section("Status", R.drawable.ic_gamepad) {
-                when {
-                    alive -> StatusPill("Helper running (${if (Store.helperMode == Store.MODE_ROOT) "root" else "built-in"})", Tone.OK)
-                    paired && secure -> StatusPill("Activated — starts automatically when needed (Wi-Fi)", Tone.OK)
-                    paired -> StatusPill("Paired — tap Start helper", Tone.WARN)
-                    else -> StatusPill("Not activated", Tone.IDLE)
-                }
-                if (busy != null || working) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text(busy ?: "Working…", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                message?.let { (text, err) ->
-                    Text(text, color = if (err) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-        if (modern) {
+    val next = if (modern) ModeLogic.activationNext(dev, wd == true, paired, secure, alive) else null
+    val intro = "One-time setup, all inside GamepadMan — no PC, no root, no extra apps. Android only lets debugging tools " +
+        "create controllers, so GamepadMan uses the phone's own Wireless debugging to start a tiny helper."
+    val activated = alive || (paired && secure)
+
+    PadScreen("Activation", onBack = { ctx.finishActivity() }) { inner ->
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = inner.withMargin(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Section("Steps", R.drawable.ic_circle_check, "Do these once. After a reboot GamepadMan handles it.") {
-                    CheckRow(dev, "1. Developer options", "Settings → About phone → Software information → tap Build number 7 times.") {
-                        if (!dev) FilledTonalButton({ runCatching { ctx.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) } }) { Text("Open") }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when {
+                        alive -> StatusPill("Helper running (${if (Store.helperMode == Store.MODE_ROOT) "root" else "built-in"})", Tone.OK)
+                        paired && secure -> StatusPill("Activated — starts automatically when needed (Wi-Fi)", Tone.OK)
+                        paired -> StatusPill("Paired — tap Start helper", Tone.WARN)
+                        else -> StatusPill("Not activated", Tone.IDLE)
                     }
-                    CheckRow(
-                        wd == true, "2. Wireless debugging",
-                        if (!wifi) "Connect to Wi-Fi first, then turn on Developer options → Wireless debugging."
-                        else "Developer options → Wireless debugging → On (allow on this network).",
-                    ) {
-                        if (wd != true) {
-                            if (secure && wifi) FilledTonalButton({
-                                runCatching { Settings.Global.putInt(ctx.contentResolver, "adb_wifi_enabled", 1) }; refresh++
-                            }) { Text("Turn on") }
-                            else FilledTonalButton({ openDevSettings(ctx) }, enabled = dev) { Text("Open") }
+                    if (busy != null || working) {
+                        Row(
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(busy ?: "Working…", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    CheckRow(paired, "3. Pair GamepadMan", "Tap Pair, choose “Pair device with pairing code”, then type the code in GamepadMan's notification.") {
-                        FilledTonalButton({
-                            if (Build.VERSION.SDK_INT >= 33 &&
-                                ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                            ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            else { PairingService.start(ctx); openDevSettings(ctx) }
-                        }, enabled = dev) { Text(if (paired) "Re-pair" else "Pair") }
+                    message?.let { (text, err) ->
+                        Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Notice(text, if (err) Tone.ERROR else Tone.OK) }
                     }
-                    var code by remember { mutableStateOf("") }
-                    Text("Using split screen? You can also type the code here:", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            code, { code = it.filter(Char::isDigit).take(6) }, Modifier.weight(1f),
-                            singleLine = true, label = { Text("Pairing code") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        )
-                        OutlinedButton({
-                            working = true; message = null
-                            scope.launch {
-                                val r = withContext(Dispatchers.IO) { Activator.pair(ctx, code) }
-                                working = false; refresh++
-                                if (r.isSuccess) { message = "Paired!" to false; startHelper(false) }
-                                else message = (r.exceptionOrNull()?.message ?: "Failed") to true
+                    // the explanation matters before the setup; afterwards it moves to the end
+                    if (!activated) {
+                        Text(intro, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (modern) {
+                item {
+                    Section("Steps", R.drawable.ic_circle_check, "Do these once. After a reboot GamepadMan handles it.") {
+                        // A finished step shrinks to its title; the one to do now carries the filled button.
+                        CheckRow(
+                            dev, "1. Developer options",
+                            if (dev) "On." else "Settings → About phone → Software information → tap Build number 7 times.",
+                        ) {
+                            if (!dev) RowAction("Open", primary = next == ModeLogic.ActivationStep.DEVELOPER_OPTIONS) {
+                                runCatching { ctx.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) }
                             }
-                        }, enabled = code.length == 6 && !working) { Text("Pair") }
+                        }
+                        CheckRow(
+                            wd == true, "2. Wireless debugging",
+                            when {
+                                wd == true -> "On."
+                                paired && secure -> "Off. GamepadMan turns it on by itself when needed (Wi-Fi)."
+                                !wifi -> "Connect to Wi-Fi first, then turn on Developer options → Wireless debugging."
+                                else -> "Developer options → Wireless debugging → On (allow on this network)."
+                            },
+                            // once activated, being off is the normal resting state, not something to fix
+                            optional = paired && secure,
+                        ) {
+                            if (wd != true) {
+                                val now = next == ModeLogic.ActivationStep.WIRELESS_DEBUGGING
+                                if (secure && wifi) RowAction("Turn on", primary = now) {
+                                    runCatching { Settings.Global.putInt(ctx.contentResolver, "adb_wifi_enabled", 1) }; refresh++
+                                }
+                                else RowAction("Open", enabled = dev, primary = now) { openDevSettings(ctx) }
+                            }
+                        }
+                        CheckRow(paired, "3. Pair GamepadMan", "Tap Pair, choose “Pair device with pairing code”, then type the code in GamepadMan's notification.") {
+                            RowAction(if (paired) "Re-pair" else "Pair", enabled = dev, primary = next == ModeLogic.ActivationStep.PAIR) {
+                                if (Build.VERSION.SDK_INT >= 33 &&
+                                    ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                else { PairingService.start(ctx); openDevSettings(ctx) }
+                            }
+                        }
+                        var code by remember { mutableStateOf("") }
+                        Text("Using split screen? You can also type the code here:", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                code, { code = it.filter(Char::isDigit).take(6) }, Modifier.weight(1f),
+                                singleLine = true, label = { Text("Pairing code") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            )
+                            OutlinedButton({
+                                working = true; message = null
+                                scope.launch {
+                                    val r = withContext(Dispatchers.IO) { Activator.pair(ctx, code) }
+                                    working = false; refresh++
+                                    if (r.isSuccess) { message = "Paired!" to false; startHelper(false) }
+                                    else message = (r.exceptionOrNull()?.message ?: "Failed") to true
+                                }
+                            }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Pair with the typed code" },
+                                enabled = code.length == 6 && !working) { Text("Pair") }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        CheckRow(alive, "4. Start helper", "Runs until the phone restarts. Starting the overlay does this automatically.", optional = paired && secure) {
+                            RowAction(if (alive) "Restart" else "Start", enabled = paired && !working, primary = next == ModeLogic.ActivationStep.START_HELPER) {
+                                startHelper(false)
+                            }
+                        }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    CheckRow(alive, "4. Start helper", "Runs until the phone restarts. Starting the overlay does this automatically.") {
-                        Button({ startHelper(false) }, enabled = paired && !working) { Text(if (alive) "Restart" else "Start") }
+                }
+            } else {
+                item {
+                    Section("Android 10 or older", R.drawable.ic_circle_alert) {
+                        Text(
+                            "Wireless debugging needs Android 11. Connect the phone to a computer once, run “adb tcpip 5555”, " +
+                                "then tap Start and accept the USB debugging prompt.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Button({ Store.adbPaired = true; startHelper(false) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !working) {
+                            Text("Start helper")
+                        }
                     }
                 }
             }
-        } else {
             item {
-                Section("Android 10 or older", R.drawable.ic_circle_alert) {
+                Section("Other ways", R.drawable.ic_link) {
+                    if (root) {
+                        CheckRow(alive && Store.helperMode == Store.MODE_ROOT, "Root", "Start the helper with root (Magisk/KernelSU).") {
+                            RowAction("Use root", enabled = !working) { startHelper(true) }
+                        }
+                    }
+                    CheckRow(
+                        shizuku == ShizukuBridge.Access.READY, "Shizuku",
+                        when (shizuku) {
+                            ShizukuBridge.Access.READY -> "Detected and allowed — used if the built-in helper is off."
+                            ShizukuBridge.Access.NO_PERMISSION -> "Running — allow GamepadMan to use it."
+                            else -> "Optional. Not needed with the built-in activation."
+                        },
+                        optional = true,
+                    ) {
+                        if (shizuku == ShizukuBridge.Access.NO_PERMISSION) RowAction("Allow") { ShizukuBridge.requestPermission() }
+                    }
+                }
+            }
+            item {
+                Section("Options", R.drawable.ic_sliders) {
+                    var autoOff by remember { mutableStateOf(Store.autoDisableWirelessDebugging) }
+                    SwitchRow(
+                        "Turn off Wireless debugging after start",
+                        "More private. GamepadMan turns it back on by itself when needed.",
+                        autoOff,
+                    ) { autoOff = it; Store.autoDisableWirelessDebugging = it }
+                    if (alive) {
+                        OutlinedButton(
+                            { scope.launch { withContext(Dispatchers.IO) { Activator.stopHelper() }; refresh++ } },
+                            Modifier.heightIn(min = 48.dp),
+                        ) { Text("Stop helper") }
+                    }
                     Text(
-                        "Wireless debugging needs Android 11. Connect the phone to a computer once, run “adb tcpip 5555”, " +
-                            "then tap Start and accept the USB debugging prompt.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        "Keep Developer options on. If you use “Revoke debugging authorizations”, pair again.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Button({ Store.adbPaired = true; startHelper(false) }, Modifier.fillMaxWidth().height(48.dp), enabled = !working) {
-                        Text("Start helper")
-                    }
                 }
             }
-        }
-        item {
-            Section("Other ways", R.drawable.ic_link) {
-                if (root) {
-                    CheckRow(alive && Store.helperMode == Store.MODE_ROOT, "Root", "Start the helper with root (Magisk/KernelSU).") {
-                        FilledTonalButton({ startHelper(true) }, enabled = !working) { Text("Use root") }
+            if (activated) {
+                item {
+                    Section("Why this is needed", R.drawable.ic_circle_help) {
+                        Text(intro, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                CheckRow(
-                    shizuku == ShizukuBridge.Access.READY, "Shizuku",
-                    when (shizuku) {
-                        ShizukuBridge.Access.READY -> "Detected and allowed — used if the built-in helper is off."
-                        ShizukuBridge.Access.NO_PERMISSION -> "Running — allow GamepadMan to use it."
-                        else -> "Optional. Not needed with the built-in activation."
-                    },
-                    optional = true,
-                ) {
-                    if (shizuku == ShizukuBridge.Access.NO_PERMISSION) FilledTonalButton({ ShizukuBridge.requestPermission() }) { Text("Allow") }
-                }
-            }
-        }
-        item {
-            Section("Options", R.drawable.ic_pencil) {
-                var autoOff by remember { mutableStateOf(Store.autoDisableWirelessDebugging) }
-                SwitchRow(
-                    "Turn off Wireless debugging after start",
-                    "More private. GamepadMan turns it back on by itself when needed.",
-                    autoOff,
-                ) { autoOff = it; Store.autoDisableWirelessDebugging = it }
-                if (alive) TextButton({ scope.launch { withContext(Dispatchers.IO) { Activator.stopHelper() }; refresh++ } }) { Text("Stop helper") }
-                Text(
-                    "Keep Developer options on. If you use “Revoke debugging authorizations”, pair again.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }

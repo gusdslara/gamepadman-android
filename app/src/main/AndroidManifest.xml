@@ -68,6 +68,8 @@
 
         <activity android:name=".ui.TesterActivity" />
 
+        <activity android:name=".ui.SettingsActivity" />
+
         <activity
             android:name=".ui.ActivationActivity"
             android:launchMode="singleTop" />

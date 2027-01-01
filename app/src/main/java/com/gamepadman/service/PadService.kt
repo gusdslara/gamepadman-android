@@ -6,8 +6,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -31,7 +34,10 @@ import com.gamepadman.bt.BtGamepad
 import com.gamepadman.core.PadHub
 import com.gamepadman.layout.Store
 import com.gamepadman.ui.GamepadView
+import com.gamepadman.ui.Front
 import com.gamepadman.ui.MainActivity
+import com.gamepadman.ui.ModeLogic
+import com.gamepadman.ui.OverlayTouch
 import com.gamepadman.ui.PadPanel
 import com.gamepadman.core.VirtualPad
 import kotlinx.coroutines.CoroutineScope
@@ -55,9 +61,9 @@ class PadService : Service() {
     companion object {
         private var live: PadService? = null
 
-        /** GamepadMan's main screen is showing. Main thread only. */
-        var mainInFront = false
-            set(v) { field = v; live?.syncTouch() }
+        /** Set by every screen of the app on resume, and back to OTHER on pause. Main thread only. */
+        var front = Front.OTHER
+            set(v) { field = v; live?.onFrontChanged() }
 
         const val ACTION_OVERLAY_START = "com.gamepadman.OVERLAY_START"
         const val ACTION_OVERLAY_STOP = "com.gamepadman.OVERLAY_STOP"
@@ -93,6 +99,17 @@ class PadService : Service() {
     private var overlayOn = false
     private var btOn = false
 
+    /** Bluetooth turned off and on again leaves the old server dead: close it, and open a new one after. */
+    private val adapterReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (!btOn) return
+            when (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> BtGamepad.onAdapterOff()
+                BluetoothAdapter.STATE_ON -> BtGamepad.start(this@PadService)
+            }
+        }
+    }
+
     private val storeListener: () -> Unit = {
         main.post {
             val p = panel
@@ -109,8 +126,12 @@ class PadService : Service() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         createChannel()
         Store.addListener(storeListener)
+        // Exported because the sender is the Bluetooth app; the action itself is protected by the system.
+        ContextCompat.registerReceiver(
+            this, adapterReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
+        )
         scope.launch {
-            combine(VirtualPad.status, BtGamepad.status) { _, _ -> Unit }.collect { updateNotification() }
+            combine(VirtualPad.status, BtGamepad.status) { _, _ -> Unit }.collect { syncTouch(); updateNotification() }
         }
     }
 
@@ -225,18 +246,27 @@ class PadService : Service() {
     private var pickerOpen = false
 
     /**
-     * The overlay takes every touch, so it steps aside for the image picker and for the app's own main
-     * screen; otherwise "Stop overlay" could not be tapped.
+     * The overlay takes every touch, so it steps aside for the image picker and for the app's own
+     * screens; otherwise "Stop overlay" could not be tapped. The rule is [ModeLogic.overlayTouch].
      */
     private fun syncTouch() {
         val p = panel ?: return
         if (!panelAttached) return
-        val aside = pickerOpen || (mainInFront && !p.isEditing)
+        val touch = ModeLogic.overlayTouch(front, p.isEditing, pickerOpen, VirtualPad.status.value is VirtualPad.Status.Ready)
         val lp = p.layoutParams as WindowManager.LayoutParams
         val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        lp.flags = if (aside) lp.flags or flag else lp.flags and flag.inv()
-        lp.alpha = if (aside) 0.3f else 1f
+        val flags = if (touch == OverlayTouch.ACTIVE) lp.flags and flag.inv() else lp.flags or flag
+        val alpha = when (touch) { OverlayTouch.ACTIVE -> 1f; OverlayTouch.ASIDE -> 0.3f; OverlayTouch.HIDDEN -> 0f }
+        if (lp.flags == flags && lp.alpha == alpha) return
+        lp.flags = flags
+        lp.alpha = alpha
         runCatching { wm.updateViewLayout(p, lp) }
+    }
+
+    private fun onFrontChanged() {
+        syncTouch()
+        // the Bluetooth play screen borrows the volume keys: take them back when it leaves
+        if (panelAttached && front != Front.OWN_CONTROLS) panel?.let { VolumeKeys.attach(it.pad) }
     }
 
     private fun attachPanel() {
@@ -425,6 +455,7 @@ class PadService : Service() {
         overlayOn = false; btOn = false
         publishState()
         Store.removeListener(storeListener)
+        unregisterReceiver(adapterReceiver)
         scope.cancel()
         super.onDestroy()
     }

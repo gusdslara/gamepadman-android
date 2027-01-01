@@ -80,22 +80,30 @@ To ship one, raise `versionCode`, sign it with the same key and run
 
 ## First run (one time)
 
-1. Open GamepadMan and tap **Activate**.
+The home screen shows the two ways to use the app side by side: **On-screen controller** (this phone) and
+**Bluetooth controller** (another device). Each card has its status and one button: **Start**, **Stop** or
+**Play** when everything is in place, or the one thing that is still missing (**Activate**, **Allow**,
+**Turn on**). Anything else that is missing is listed right under the cards and disappears once done.
+
+1. Open GamepadMan and tap **Activate** on the *On-screen controller* card.
 2. Turn on Developer options (tap *Build number* 7 times) and **Wireless debugging** (Wi-Fi required).
 3. Tap **Pair**. In Wireless debugging choose *Pair device with pairing code* and type the 6-digit code
    into GamepadMan's notification (or into the app, in split screen).
 4. GamepadMan pairs, starts the helper and grants itself `WRITE_SECURE_SETTINGS`.
-5. Allow *Display over other apps*, tap **Start overlay** and open your game.
+5. Back on the home screen, allow *Display over other apps*, tap **Start** and open your game.
    - Floating button: tap = hide/show, long-press = edit the layout over the game, drag = move it.
    - Notification: **Hide / Edit layout / Stop**. Use **Test input** to see what games receive.
 
-**After a reboot** just tap **Start overlay**: GamepadMan turns Wireless debugging on by itself (needs Wi-Fi),
+**After a reboot** just tap **Start**: GamepadMan turns Wireless debugging on by itself (needs Wi-Fi),
 restarts the helper and (optionally) turns Wireless debugging off again. Root users can pick *Use root*;
 Shizuku is still supported as a fallback. On Android 10 and older, run `adb tcpip 5555` once from a PC.
 
 ## Configuration
 
-- **Profiles:** create, duplicate, rename, delete. Each has its own layout and settings.
+Pick the profile on the home screen; **Settings** opens *Profile & settings*, split in four tabs
+(**Layout**, **Sticks**, **Buttons**, **Overlay**). **Edit layout** opens the editor.
+
+- **Profiles:** create, duplicate, rename, delete (⋮ next to the profile name). Each has its own layout and settings.
 - **Layout editor** (full screen or over the game): drag to move, pinch or −/+ to resize, hide/show any
   control, reset to the Xbox 360 default. Save or cancel.
 - Opacity, global size, stick dead zone, fixed or floating sticks, slide between buttons, D-pad
@@ -129,6 +137,8 @@ D-pad low on the left, ABXY high and right stick low on the right, plus L3/R3 bu
 Tested with GamepadMan: Android 14 as the host, for Xbox and DualSense. The other LE hosts are the ones
 reported to work by [thor-sidepad](https://github.com/bentolanh/thor-sidepad), which uses the same technique.
 
+- Tap **Start** on the *Bluetooth controller* card of the home screen, then **Play**. *Bluetooth setup* has the
+  *Appear as* choice, pairing help and tips.
 - Pair from the **other device's** Bluetooth settings and accept on both screens. On the phone the request
   may arrive as a notification.
 - Hosts remember the old connection: after GamepadMan is closed or updated, forget the phone there and pair again.

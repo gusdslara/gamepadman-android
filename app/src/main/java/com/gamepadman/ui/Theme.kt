@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -41,7 +43,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 
 private val Dark = darkColorScheme(
     primary = Color(0xFFA3E635),
@@ -95,6 +100,16 @@ private val Light = lightColorScheme(
     onErrorContainer = Color(0xFF5A0B10),
 )
 
+/** Amber for "needs attention": readable as an icon on both themes (3:1 or better). */
+@Composable
+fun warnColor(): Color = if (isSystemInDarkTheme()) Color(0xFFEAB308) else Color(0xFFA16207)
+
+@Composable
+fun warnContainer(): Color = if (isSystemInDarkTheme()) Color(0xFF3A3008) else Color(0xFFFBF0CC)
+
+@Composable
+fun onWarnContainer(): Color = if (isSystemInDarkTheme()) Color(0xFFFDE68A) else Color(0xFF713F12)
+
 @Composable
 fun PadTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
@@ -107,8 +122,8 @@ fun Section(title: String, @DrawableRes icon: Int, subtitle: String? = null, con
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(36.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
@@ -128,24 +143,24 @@ fun Section(title: String, @DrawableRes icon: Int, subtitle: String? = null, con
     }
 }
 
-enum class Tone { OK, WARN, ERROR, IDLE }
-
 @Composable
-fun StatusPill(text: String, tone: Tone) {
+fun StatusPill(text: String, tone: Tone, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val (bg, fg) = when (tone) {
         Tone.OK -> cs.primaryContainer to cs.onPrimaryContainer
-        Tone.WARN -> Color(0x33EAB308) to (if (isSystemInDarkTheme()) Color(0xFFFDE68A) else Color(0xFF713F12))
+        Tone.WARN -> warnContainer() to onWarnContainer()
         Tone.ERROR -> cs.errorContainer to cs.onErrorContainer
         Tone.IDLE -> cs.surfaceVariant to cs.onSurfaceVariant
     }
     Row(
-        Modifier.background(bg, RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 6.dp),
+        // one node for TalkBack: "Status: Active"
+        modifier.background(bg, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 6.dp)
+            .clearAndSetSemantics { contentDescription = "Status: $text" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(8.dp).background(fg, CircleShape))
         Spacer(Modifier.width(8.dp))
-        Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(text, color = fg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -156,8 +171,8 @@ fun CheckRow(done: Boolean, title: String, detail: String, optional: Boolean = f
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(
             painterResource(if (done) com.gamepadman.R.drawable.ic_circle_check else com.gamepadman.R.drawable.ic_circle_alert),
-            contentDescription = if (done) "Done" else "Needed",
-            tint = if (done) cs.primary else if (optional) cs.onSurfaceVariant else Color(0xFFEAB308),
+            contentDescription = if (done) "Done" else if (optional) "Recommended" else "Needed",
+            tint = if (done) cs.primary else if (optional) cs.onSurfaceVariant else warnColor(),
             modifier = Modifier.size(22.dp),
         )
         Spacer(Modifier.width(12.dp))
@@ -210,8 +225,8 @@ fun <T> MenuRow(title: String, detail: String?, value: T, options: List<T>, name
         }
         Spacer(Modifier.width(12.dp))
         Box {
-            OutlinedButton({ open = true }, Modifier.heightIn(min = 48.dp)) {
-                Text(name(value))
+            OutlinedButton({ open = true }, Modifier.heightIn(min = 48.dp).widthIn(max = 200.dp)) {
+                Text(name(value), Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.width(6.dp))
                 Icon(painterResource(com.gamepadman.R.drawable.ic_chevron_down), null, Modifier.size(16.dp))
             }

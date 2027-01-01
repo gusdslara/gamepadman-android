@@ -43,6 +43,9 @@ object BtGamepad {
     private var registered = false
     private var wanted = false
     private var le: BleGamepad? = null
+    /** Grows on every release, so a late report from a closed [le] is ignored. */
+    private var leRun = 0
+    private var proxyAsked = false
 
     private val descriptor by lazy { HidReports.descriptor(DescriptorStyle.STANDARD, HidReports.BT_REPORT_ID) }
 
@@ -53,6 +56,8 @@ object BtGamepad {
 
     private fun adapter(c: Context): BluetoothAdapter? =
         (c.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+
+    fun isSupported(c: Context): Boolean = adapter(c) != null
 
     fun isAdapterOn(c: Context): Boolean = runCatching { adapter(c)?.isEnabled == true }.getOrDefault(false)
 
@@ -68,23 +73,42 @@ object BtGamepad {
         if (kind.le) {
             if (le != null) return
             _status.value = Status(Phase.STARTING)
-            le = BleGamepad(app, kind) { _status.value = it }.also { it.open() }
+            val run = ++leRun
+            le = BleGamepad(app, kind) { if (run == leRun) _status.value = it }.also { it.open() }
             return
         }
         if (hid != null) { if (!registered) register() else publishReady(); return }
+        if (proxyAsked) return
         _status.value = Status(Phase.STARTING)
+        proxyAsked = true
         val ok = try {
             ad.getProfileProxy(app, listener, BluetoothProfile.HID_DEVICE)
         } catch (t: Throwable) {
             false
         }
-        if (!ok) _status.value = Status(Phase.UNSUPPORTED, message = "Bluetooth HID device profile is not available on this phone")
+        if (!ok) {
+            proxyAsked = false
+            _status.value = Status(Phase.UNSUPPORTED, message = "Bluetooth HID device profile is not available on this phone")
+        }
     }
 
     fun stop() {
         wanted = false
+        release()
+        _status.value = Status(Phase.OFF)
+    }
+
+    /** Bluetooth was turned off while in use: nothing opened before survives it. [start] opens it again. */
+    fun onAdapterOff() {
+        release()
+        _status.value = Status(Phase.BT_DISABLED)
+    }
+
+    private fun release() {
         PadHub.bluetooth.setSink(null)
+        leRun++
         le?.close(); le = null
+        proxyAsked = false
         val h = hid
         val c = ctx
         try {
@@ -94,7 +118,6 @@ object BtGamepad {
         }
         if (h != null && c != null) runCatching { adapter(c)?.closeProfileProxy(BluetoothProfile.HID_DEVICE, h) }
         hid = null; host = null; registered = false
-        _status.value = Status(Phase.OFF)
     }
 
     fun bondedDevices(c: Context): List<BluetoothDevice> = try {
@@ -126,6 +149,7 @@ object BtGamepad {
     private val listener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
             if (profile != BluetoothProfile.HID_DEVICE) return
+            proxyAsked = false
             hid = proxy as? BluetoothHidDevice
             if (!wanted) { stop(); return }
             register()
@@ -133,6 +157,7 @@ object BtGamepad {
 
         override fun onServiceDisconnected(profile: Int) {
             if (profile != BluetoothProfile.HID_DEVICE) return
+            if (hid == null) return // already released
             hid = null; registered = false; host = null
             PadHub.bluetooth.setSink(null)
             if (wanted) _status.value = Status(Phase.ERROR, message = "Bluetooth service stopped")
@@ -162,6 +187,7 @@ object BtGamepad {
 
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
+            if (hid == null) return // already released
             this@BtGamepad.registered = registered
             if (!registered) {
                 PadHub.bluetooth.setSink(null)

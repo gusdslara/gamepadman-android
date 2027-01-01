@@ -181,6 +181,11 @@ class PadPanel(context: Context, output: ReportChannel?) : FrameLayout(context) 
     }
 
     init {
+        // the symbols alone say nothing to a screen reader
+        btnSmaller.contentDescription = "Smaller"
+        btnBigger.contentDescription = "Bigger"
+        btnFainter.contentDescription = "Less opaque"
+        btnStronger.contentDescription = "More opaque"
         addView(pad, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(toolbar, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
             val m = (8 * dp).toInt(); setMargins(m, 0, m, 0)

@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import com.gamepadman.bt.BtGamepad
 import com.gamepadman.core.PadHub
 import com.gamepadman.layout.Store
+import com.gamepadman.service.PadService
 import com.gamepadman.service.VolumeKeys
 import kotlinx.coroutines.launch
 
@@ -52,6 +53,9 @@ class EditorActivity : ComponentActivity() {
         })
     }
 
+    override fun onResume() { super.onResume(); PadService.front = Front.OWN_CONTROLS }
+    override fun onPause() { super.onPause(); PadService.front = Front.OTHER }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) immersive()
@@ -76,14 +80,17 @@ class ControllerActivity : ComponentActivity() {
             this.text = text
             setTextColor(Color.WHITE); textSize = 12f; typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            minHeight = (36 * dp).toInt()
-            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
-            background = GradientDrawable().apply { cornerRadius = 18 * dp; setColor(Color.argb(200, 30, 34, 40)) }
+            // the two actions are full 48dp targets; the status is only read
+            minHeight = ((if (onClick != null) 48 else 36) * dp).toInt()
+            minWidth = ((if (onClick != null) 56 else 0) * dp).toInt()
+            setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
+            background = GradientDrawable().apply { cornerRadius = 24 * dp; setColor(Color.argb(200, 30, 34, 40)) }
             if (onClick != null) setOnClickListener { onClick() }
         }
         status = chip("", null)
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             addView(status)
             addView(chip("Edit") { visibility = android.view.View.GONE; panel.startEdit() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * dp).toInt() })
             addView(chip("Exit") { finish() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * dp).toInt() })
@@ -91,7 +98,7 @@ class ControllerActivity : ComponentActivity() {
         val root = FrameLayout(this)
         root.addView(panel, FrameLayout.LayoutParams(-1, -1))
         root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = (76 * dp).toInt()
+            topMargin = (70 * dp).toInt() // same center line as before the chips grew
         })
         panel.onEditFinished = { bar.visibility = android.view.View.VISIBLE }
         setContentView(root)
@@ -120,12 +127,14 @@ class ControllerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        PadService.front = Front.OWN_CONTROLS // or the overlay would take the touches meant for the host
         VolumeKeys.attach(panel.pad)
     }
 
     override fun onPause() {
         super.onPause()
         VolumeKeys.detach(panel.pad)
+        PadService.front = Front.OTHER
         panel.pad.releaseAll()
         PadHub.bluetooth.neutral()
     }
