@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private const val OVERLAY_HINT =
-    "Open your game now. Tap the floating button to hide/show the controls; long-press it to edit the layout over the game."
+    "Open your game now: the controls appear there. Tap the floating switch to turn them off when you need to touch the game itself; long-press it to edit the layout."
 
 @Composable
 private fun MainScreen(tick: Int) {

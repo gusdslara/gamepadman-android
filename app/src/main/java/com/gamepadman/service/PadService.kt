@@ -12,20 +12,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.graphics.Color
+import android.content.res.Configuration
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Point
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.ImageView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -33,7 +33,7 @@ import com.gamepadman.R
 import com.gamepadman.bt.BtGamepad
 import com.gamepadman.core.PadHub
 import com.gamepadman.layout.Store
-import com.gamepadman.ui.GamepadView
+import com.gamepadman.ui.ToggleView
 import com.gamepadman.ui.Front
 import com.gamepadman.ui.MainActivity
 import com.gamepadman.ui.ModeLogic
@@ -94,7 +94,7 @@ class PadService : Service() {
 
     private var panel: PadPanel? = null
     private var panelAttached = false
-    private var bubble: ImageView? = null
+    private var bubble: ToggleView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var overlayOn = false
     private var btOn = false
@@ -131,7 +131,7 @@ class PadService : Service() {
             this, adapterReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
         )
         scope.launch {
-            combine(VirtualPad.status, BtGamepad.status) { _, _ -> Unit }.collect { syncTouch(); updateNotification() }
+            combine(VirtualPad.status, BtGamepad.status) { _, _ -> Unit }.collect { syncTouch(); syncBubble(); updateNotification() }
         }
     }
 
@@ -192,7 +192,7 @@ class PadService : Service() {
         if (panel == null) {
             panel = PadPanel(this, PadHub.local).apply {
                 setProfile(Store.active())
-                onEditFinished = { publishState(); syncTouch() }
+                onEditFinished = { publishState(); syncTouch(); syncBubble() }
                 onPickerOpen = { open -> pickerOpen = open; syncTouch() }
             }
         }
@@ -221,6 +221,7 @@ class PadService : Service() {
         if (!panelAttached) attachPanel()
         panel?.startEdit()
         syncTouch()
+        syncBubble() // Save and Cancel are the way out; the switch would throw the changes away
     }
 
     private fun panelParams() = WindowManager.LayoutParams(
@@ -246,7 +247,7 @@ class PadService : Service() {
     private var pickerOpen = false
 
     /**
-     * The overlay takes every touch, so it steps aside for the image picker and for the app's own
+     * The overlay takes every touch, so it steps aside for the image picker and leaves the app's own
      * screens; otherwise "Stop overlay" could not be tapped. The rule is [ModeLogic.overlayTouch].
      */
     private fun syncTouch() {
@@ -263,10 +264,17 @@ class PadService : Service() {
         runCatching { wm.updateViewLayout(p, lp) }
     }
 
-    private fun onFrontChanged() {
+    private val applyFront = Runnable {
         syncTouch()
+        syncBubble()
         // the Bluetooth play screen borrows the volume keys: take them back when it leaves
         if (panelAttached && front != Front.OWN_CONTROLS) panel?.let { VolumeKeys.attach(it.pad) }
+    }
+
+    private fun onFrontChanged() {
+        main.removeCallbacks(applyFront)
+        // Between two screens of the app there is a moment with none: wait, or the controls would blink.
+        if (front == Front.OTHER) main.postDelayed(applyFront, 250) else applyFront.run()
     }
 
     private fun attachPanel() {
@@ -297,46 +305,71 @@ class PadService : Service() {
     // ------------------------------------------------------------------ bubble
 
     private fun syncBubble(forceTop: Boolean = false) {
-        if (!overlayOn || !Store.showBubble) { removeBubble(); return }
-        if (bubble != null && forceTop) removeBubble()
-        if (bubble == null) addBubble()
-        bubble?.alpha = if (panelAttached) 0.9f else 0.55f
+        val show = ModeLogic.showToggle(
+            overlayOn, Store.showBubble, front, panel?.isEditing == true, VirtualPad.status.value is VirtualPad.Status.Ready,
+        )
+        if (!show) { removeBubble(); return }
+        val v = bubble
+        if (v == null) addBubble()
+        else {
+            // windows stack in the order they are added: put it back above the controls
+            if (forceTop) runCatching { wm.removeViewImmediate(v); wm.addView(v, bubbleParams) }
+            if (v.on != panelAttached) v.setOn(panelAttached, animate = true)
+        }
+    }
+
+    /** Whole display, including the cutout and bars, in the current rotation. */
+    private fun screenSize(): Point {
+        if (Build.VERSION.SDK_INT >= 30) return wm.maximumWindowMetrics.bounds.let { Point(it.width(), it.height()) }
+        @Suppress("DEPRECATION")
+        return Point().also { wm.defaultDisplay.getRealSize(it) }
+    }
+
+    /** Moves the switch to ([x], [y]), never past the edge: a spot saved in portrait may not exist in landscape. */
+    private fun placeBubble(lp: WindowManager.LayoutParams, x: Int, y: Int) {
+        val screen = screenSize()
+        lp.x = ModeLogic.keepInside(x, lp.width, screen.x)
+        lp.y = ModeLogic.keepInside(y, lp.height, screen.y)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val v = bubble ?: return
+        val lp = bubbleParams ?: return
+        placeBubble(lp, Store.bubbleX, Store.bubbleY)
+        runCatching { wm.updateViewLayout(v, lp) }
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun addBubble() {
         val dp = resources.displayMetrics.density
-        val size = (44 * dp).toInt()
-        val v = ImageView(this).apply {
-            setImageResource(R.drawable.ic_gamepad)
-            setColorFilter(GamepadView.ACCENT)
-            val pad = (10 * dp).toInt()
-            setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.argb(200, 18, 20, 24))
-                setStroke((1.5f * dp).toInt(), Color.argb(140, 163, 230, 53))
-            }
-            contentDescription = "GamepadMan: tap to show or hide controls, long press to edit"
-        }
+        val v = ToggleView(this)
+        v.setOn(panelAttached, animate = false)
+        v.setOnClickListener { toggleControls() }
+        v.setOnLongClickListener { editOverlay(); true }
         val lp = WindowManager.LayoutParams(
-            size, size,
+            (ToggleView.WIDTH_DP * dp).toInt(), (ToggleView.HEIGHT_DP * dp).toInt(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = Store.bubbleX; y = Store.bubbleY
-            title = "GamepadMan bubble"
+            title = "GamepadMan switch"
             if (Build.VERSION.SDK_INT >= 30) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                fitInsetsTypes = 0
             }
         }
+        placeBubble(lp, Store.bubbleX, Store.bubbleY)
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
         var dragging = false; var longPressed = false
-        val longPress = Runnable { longPressed = true; v.performHapticFeedback(0); editOverlay() }
+        val longPress = Runnable {
+            longPressed = true
+            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            v.performLongClick()
+        }
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -346,16 +379,16 @@ class PadService : Service() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) { dragging = true; main.removeCallbacks(longPress) }
+                    if (!dragging && !longPressed && (abs(dx) > slop || abs(dy) > slop)) { dragging = true; main.removeCallbacks(longPress) }
                     if (dragging) {
-                        lp.x = (startX + dx).toInt(); lp.y = (startY + dy).toInt()
+                        placeBubble(lp, (startX + dx).toInt(), (startY + dy).toInt())
                         runCatching { wm.updateViewLayout(v, lp) }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
                     main.removeCallbacks(longPress)
                     if (dragging) { Store.bubbleX = lp.x; Store.bubbleY = lp.y }
-                    else if (!longPressed) toggleControls()
+                    else if (!longPressed) { v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); v.performClick() }
                 }
                 MotionEvent.ACTION_CANCEL -> main.removeCallbacks(longPress)
             }
@@ -447,6 +480,7 @@ class PadService : Service() {
 
     override fun onDestroy() {
         live = null
+        main.removeCallbacks(applyFront)
         detachPanel()
         removeBubble()
         panel = null

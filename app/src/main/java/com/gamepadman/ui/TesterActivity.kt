@@ -160,7 +160,7 @@ class TesterActivity : ComponentActivity(), InputManager.InputDeviceListener {
                                     else -> Text(
                                         when {
                                             !controlsUp -> "The on-screen controls are hidden. Show them to test."
-                                            Store.showBubble -> "Use the on-screen controls. Tap the floating button to hide them and reach this screen."
+                                            Store.showBubble -> "Use the on-screen controls. Tap the floating switch to turn them off and reach this screen."
                                             else -> "Use the on-screen controls. Tap Hide in the notification to reach this screen."
                                         },
                                         style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,

@@ -91,13 +91,20 @@ object ModeLogic {
     /** The overlay takes every touch of the screen, so it has to step back where something below is to be tapped. */
     fun overlayTouch(front: Front, editing: Boolean, pickerOpen: Boolean, padReady: Boolean): OverlayTouch = when {
         pickerOpen -> OverlayTouch.ASIDE
+        // also in the middle of an edit: it is still there when the game comes back
+        front == Front.APP || front == Front.OWN_CONTROLS -> OverlayTouch.HIDDEN
         editing -> OverlayTouch.ACTIVE
-        front == Front.OWN_CONTROLS -> OverlayTouch.HIDDEN
-        front == Front.APP -> OverlayTouch.ASIDE
-        // nothing to test before the controller exists: leave "Stop overlay" reachable
-        front == Front.TESTER && !padReady -> OverlayTouch.ASIDE
+        // nothing to test before the controller exists
+        front == Front.TESTER && !padReady -> OverlayTouch.HIDDEN
         else -> OverlayTouch.ACTIVE
     }
+
+    /** The floating on/off switch: over games, and in Test input once there is something to test. */
+    fun showToggle(overlayOn: Boolean, enabled: Boolean, front: Front, editing: Boolean, padReady: Boolean): Boolean =
+        overlayOn && enabled && !editing && (front == Front.OTHER || front == Front.TESTER && padReady)
+
+    /** Start of something [size] long so that all of it stays within [screen]. */
+    fun keepInside(start: Int, size: Int, screen: Int): Int = start.coerceIn(0, maxOf(0, screen - size))
 
     /** Required things the overlay still lacks, in the order the user should solve them. */
     fun overlayMissing(f: SetupFacts): List<Requirement> = buildList {

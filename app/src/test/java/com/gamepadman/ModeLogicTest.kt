@@ -262,19 +262,44 @@ class ModeLogicTest {
         assertEquals(OverlayTouch.ACTIVE, touch(Front.OTHER, ready = false))
     }
 
-    @Test fun overlayLeavesTheAppScreensTappable() = assertEquals(OverlayTouch.ASIDE, touch(Front.APP))
+    @Test fun overlayIsGoneInTheAppScreens() {
+        assertEquals(OverlayTouch.HIDDEN, touch(Front.APP))
+        assertEquals(OverlayTouch.HIDDEN, touch(Front.APP, ready = false))
+    }
+
+    @Test fun switchShowsOverGamesAndWhereTheControlsAreTested() {
+        fun show(front: Front, on: Boolean = true, enabled: Boolean = true, editing: Boolean = false, ready: Boolean = true) =
+            ModeLogic.showToggle(on, enabled, front, editing, ready)
+        assertTrue(show(Front.OTHER))
+        assertTrue(show(Front.OTHER, ready = false))
+        assertTrue(show(Front.TESTER))
+        assertFalse(show(Front.TESTER, ready = false))
+        assertFalse(show(Front.APP))
+        assertFalse(show(Front.OWN_CONTROLS))
+        assertFalse(show(Front.OTHER, on = false))
+        assertFalse(show(Front.OTHER, enabled = false))
+        assertFalse(show(Front.OTHER, editing = true))
+    }
+
+    @Test fun switchStaysOnScreenAfterRotating() {
+        assertEquals(1000, ModeLogic.keepInside(2200, 80, 1080))
+        assertEquals(0, ModeLogic.keepInside(-30, 80, 1080))
+        assertEquals(500, ModeLogic.keepInside(500, 80, 1080))
+        assertEquals(0, ModeLogic.keepInside(10, 200, 100))
+    }
 
     @Test fun overlayIsGoneWhereTheScreenHasItsOwnControls() = assertEquals(OverlayTouch.HIDDEN, touch(Front.OWN_CONTROLS))
 
     @Test fun testerOnlyGivesTheTouchesToAWorkingController() {
         assertEquals(OverlayTouch.ACTIVE, touch(Front.TESTER, ready = true))
-        assertEquals(OverlayTouch.ASIDE, touch(Front.TESTER, ready = false))
+        assertEquals(OverlayTouch.HIDDEN, touch(Front.TESTER, ready = false))
     }
 
-    @Test fun editingOverAnyScreenTakesTouchesAndThePickerNever() {
-        for (f in Front.entries) {
-            assertEquals(f.name, OverlayTouch.ACTIVE, touch(f, editing = true))
-            assertEquals(f.name, OverlayTouch.ASIDE, touch(f, editing = true, picker = true))
-        }
+    @Test fun editingTakesTouchesExceptOverTheAppAndThePickerNever() {
+        assertEquals(OverlayTouch.ACTIVE, touch(Front.OTHER, editing = true, ready = false))
+        assertEquals(OverlayTouch.ACTIVE, touch(Front.TESTER, editing = true, ready = false))
+        assertEquals(OverlayTouch.HIDDEN, touch(Front.APP, editing = true))
+        assertEquals(OverlayTouch.HIDDEN, touch(Front.OWN_CONTROLS, editing = true))
+        for (f in Front.entries) assertEquals(f.name, OverlayTouch.ASIDE, touch(f, editing = true, picker = true))
     }
 }

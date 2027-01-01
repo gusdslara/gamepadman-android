@@ -91,7 +91,8 @@ The home screen shows the two ways to use the app side by side: **On-screen cont
    into GamepadMan's notification (or into the app, in split screen).
 4. GamepadMan pairs, starts the helper and grants itself `WRITE_SECURE_SETTINGS`.
 5. Back on the home screen, allow *Display over other apps*, tap **Start** and open your game.
-   - Floating button: tap = hide/show, long-press = edit the layout over the game, drag = move it.
+   - Floating switch: tap = turn the controls off, so you can touch the game itself, and on again; long-press =
+     edit the layout over the game; drag = move it. The controls never cover GamepadMan's own screens.
    - Notification: **Hide / Edit layout / Stop**. Use **Test input** to see what games receive.
 
 **After a reboot** just tap **Start**: GamepadMan turns Wireless debugging on by itself (needs Wi-Fi),
@@ -107,7 +108,7 @@ Pick the profile on the home screen; **Settings** opens *Profile & settings*, sp
 - **Layout editor** (full screen or over the game): drag to move, pinch or −/+ to resize, hide/show any
   control, reset to the Xbox 360 default. Save or cancel.
 - Opacity, global size, stick dead zone, fixed or floating sticks, slide between buttons, D-pad
-  diagonals, vibration on press, floating button on/off.
+  diagonals, vibration on press, floating switch shown or not.
 - **Buttons:** Xbox, PlayStation or Nintendo. **Camera:** swipe anywhere (default) or on-screen stick.
 - **Volume keys:** over games Android only shows them to an accessibility service, which GamepadMan offers to
   turn on. It listens to those two keys and reads nothing from the screen. Bluetooth mode does not need it.
@@ -166,7 +167,7 @@ app/src/main/java/com/gamepadman/
   uhid/      UhidDevice (/dev/uhid client), UhidService (Shizuku user service), ShizukuBridge, DebugMain
   bt/        BtGamepad (Classic), BleGamepad (LE server), BtKind (identities), DeviceFinder
   layout/    PadProfile (default Xbox 360 layout), Store (profiles/settings)
-  service/   PadService (foreground service, overlay windows, floating button, notification)
+  service/   PadService (foreground service, overlay windows, floating switch, notification)
   ui/        GamepadView (draw + multitouch), PadPanel (editor toolbar), Compose screens
 ```
 

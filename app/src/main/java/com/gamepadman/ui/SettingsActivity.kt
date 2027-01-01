@@ -231,7 +231,7 @@ private fun LayoutTab(profile: PadProfile, update: (PadProfile.() -> Unit) -> Un
     FilledTonalButton({ ctx.startActivity(Intent(ctx, EditorActivity::class.java)) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Icon(painterResource(R.drawable.ic_pencil), null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Edit layout")
     }
-    Hint("Move, resize, hide or restyle each control. While playing, long-press the floating button to edit over the game.")
+    Hint("Move, resize, hide or restyle each control. While playing, long-press the floating switch to edit over the game.")
     TextButton({ update { resetLayout() } }, Modifier.heightIn(min = 48.dp)) { Text("Restore the default ${profile.style.label} layout") }
 }
 
@@ -302,7 +302,7 @@ private fun OverlayTab() {
         )
     }
     var bubble by remember { mutableStateOf(Store.showBubble) }
-    SwitchRow("Floating button", "Quick hide / show / edit while playing", bubble) { bubble = it; Store.showBubble = it }
+    SwitchRow("Floating on/off switch", "Turns the controls off over the game, so you can touch the game itself", bubble) { bubble = it; Store.showBubble = it }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton({ ctx.startActivity(Intent(ctx, ActivationActivity::class.java)) }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Activation") }
